@@ -1,0 +1,29 @@
+{
+  "conta": "@vinhedovirtual",
+  "pecas": {
+    "A": {
+      "formato": "Carrossel",
+      "hora": "11:30",
+      "titulo": "Como gelar o vinho no calor sem perder o aroma",
+      "vinho": "Guia de serviço (Brancos e Tintos do acervo)",
+      "objetivo": "Salvamentos + Envios no Direct",
+      "cenario": "Varanda e mesa caseira com luz natural",
+      "slides": [
+        "A-slide-01.jpg",
+        "A-slide-02.jpg",
+        "A-slide-03.jpg",
+        "A-slide-04.jpg",
+        "A-slide-05.jpg"
+      ]
+    },
+    "B": {
+      "formato": "Story",
+      "hora": "16:30",
+      "titulo": "Conversa de sábado: branco gelado ou tinto refrescado?",
+      "vinho": "Serviço de fim de semana",
+      "objetivo": "Interação no Direct e pedido",
+      "cenario": "Varanda natural com taça e balde",
+      "arquivo": "B-story.jpg"
+    }
+  }
+}

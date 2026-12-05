@@ -1,0 +1,1976 @@
+(() => {
+  'use strict'
+
+  const STATUS_LABELS = {
+    ocioso: 'Ocioso',
+    trabalhando: 'Trabalhando',
+    revisando: 'Revisando',
+    publicando: 'Publicando',
+    aguardando: 'Aguardando',
+    standby: 'Fase 2 · Standby',
+    erro: 'Erro',
+  }
+
+  const PIECE_LABELS = {
+    pendente: 'Aguardando aprovação',
+    aprovado: 'Aprovada',
+    ajuste: 'Ajuste solicitado',
+    descartado: 'Descartada',
+    reservado: 'Envio reservado',
+    agendada: 'Agendada na Meta',
+    incerto: 'Conferir na Meta',
+    publicado: 'Publicada',
+  }
+
+  const QA_LABELS = {
+    aprovado: 'QA Aprovado',
+    reprovado: 'QA Reprovado',
+    pendente: 'QA Pendente',
+  }
+
+  const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]
+
+  const FALLBACK_MATRIX = [
+    { diaSemana: 1, sigla: 'Seg', nome: 'Segunda', pecas: [{ id: 'A', formato: 'Carrossel', horario: '18:30', papel: 'Carrossel educativo (5–6 slides): dúvida prática de iniciante' }, { id: 'B', formato: 'Story', horario: '12:00', papel: 'Story teaser da dúvida do dia' }], objetivoAlgoritmo: 'Salvamentos + Envios no Direct (alcançar não seguidores)' },
+    { diaSemana: 2, sigla: 'Ter', nome: 'Terça', pecas: [{ id: 'A', formato: 'Feed', horario: '18:30', papel: 'Feed imagem única editorial: história/origem de 1 rótulo real' }, { id: 'B', formato: 'Story', horario: '12:30', papel: 'Story detalhe contemplativo do rótulo ou cenário' }], objetivoAlgoritmo: 'Desejo pelo produto + identidade de marca' },
+    { diaSemana: 3, sigla: 'Qua', nome: 'Quarta', pecas: [{ id: 'A', formato: 'Carrossel', horario: '18:30', papel: 'Carrossel harmonização/ocasião (5 slides): calor brasileiro e mesa real' }, { id: 'B', formato: 'Story', horario: '19:30', papel: 'Story com chamada para o link da bio (WhatsApp)' }], objetivoAlgoritmo: 'Envios no Direct + intenção de compra' },
+    { diaSemana: 4, sigla: 'Qui', nome: 'Quinta', pecas: [{ id: 'A', formato: 'Feed', horario: '18:30', papel: 'Feed mito vs. verdade ou dica visual direta em 3 segundos' }, { id: 'B', formato: 'Story', horario: '12:30', papel: 'Story de conversa convidando a responder no Direct' }], objetivoAlgoritmo: 'Curtidas por alcance + tempo de leitura' },
+    { diaSemana: 5, sigla: 'Sex', nome: 'Sexta', pecas: [{ id: 'A', formato: 'Carrossel', horario: '17:30', papel: 'Carrossel "Escolha do fim de semana" (4–5 slides): comparativo de rótulos em estoque' }, { id: 'B', formato: 'Story', horario: '19:00', papel: 'Story de pedido para o fim de semana (link na bio)' }], objetivoAlgoritmo: 'Conversão e vendas no pico do fim de semana' },
+    { diaSemana: 6, sigla: 'Sáb', nome: 'Sábado', pecas: [{ id: 'A', formato: 'Feed', horario: '11:30', papel: 'Feed acolhedor de mesa/varanda pronto para abrir no fim de semana (envio Brasil)' }, { id: 'B', formato: 'Story', horario: '16:30', papel: 'Story de pedido para o fim de semana (envio Brasil e entrega local)' }], objetivoAlgoritmo: 'Conversão imediata de sábado' },
+    { diaSemana: 0, sigla: 'Dom', nome: 'Domingo', pecas: [{ id: 'A', formato: 'Story', horario: '11:30', papel: 'Story leve de domingo / bastidor ou conversa no Direct' }, { id: 'B', formato: 'Story', horario: '18:30', papel: 'Story de fechamento suave da semana' }], objetivoAlgoritmo: 'Manter conta aquecida sem spam de feed' },
+  ]
+
+  function parseBoot() {
+    const el = document.getElementById('fabrica-boot')
+    if (!el) return { token: '', snapshot: {}, notice: '' }
+    try {
+      return JSON.parse(el.textContent || '{}')
+    } catch {
+      return { token: '', snapshot: {}, notice: '' }
+    }
+  }
+
+  const boot = parseBoot()
+
+  const state = {
+    token: boot.token || '',
+    snapshot: boot.snapshot || {},
+    catalog: null,
+    selectedWeekDay: boot.snapshot?.gradeLote?.diaSemana ?? boot.snapshot?.gradeHoje?.diaSemana ?? 1,
+    weekDayManuallySelected: false,
+    activeStationId: null,
+    drawerTab: 'logs',
+    drawerData: null,
+    drawerLoading: false,
+    drawerError: '',
+    docDrafts: new Map(),
+    docDirty: new Map(),
+    docSaveNotice: '',
+    pieceNotes: new Map(),
+    carouselSlide: new Map(),
+    dryRunPlans: new Map(),
+    healthOpen: false,
+    sseStatus: navigator.onLine === false ? 'offline' : 'connecting',
+    eventSource: null,
+    reconnectTimer: null,
+    refreshTimer: null,
+    confirmAction: null,
+  }
+
+  // ---------------- Helpers ----------------
+  function esc(val) {
+    return String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+  }
+
+  function safeHex(color, fallback) {
+    return /^#[0-9a-f]{3,6}$/i.test(String(color || '').trim()) ? String(color).trim() : fallback
+  }
+
+  function safeHref(raw) {
+    if (typeof raw !== 'string' || !raw.startsWith('https://')) return ''
+    try {
+      const u = new URL(raw)
+      return u.protocol === 'https:' ? u.href : ''
+    } catch {
+      return ''
+    }
+  }
+
+  function formatTimeShort(iso) {
+    if (!iso) return ''
+    try {
+      const d = new Date(iso)
+      if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16)
+      return new Intl.DateTimeFormat('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }).format(d)
+    } catch {
+      return String(iso)
+    }
+  }
+
+  function showToast(message, tone = 'info') {
+    const region = document.getElementById('toast-region')
+    if (!region || !message) return
+    const item = document.createElement('div')
+    item.className = `toast ${tone === 'success' ? 'is-success' : tone === 'error' ? 'is-error' : ''}`
+    item.textContent = message
+    region.appendChild(item)
+    setTimeout(() => {
+      item.remove()
+    }, 4200)
+  }
+
+  function showBanner(message, tone = 'error') {
+    const banner = document.getElementById('global-banner')
+    if (!banner) return
+    if (!message) {
+      banner.hidden = true
+      banner.innerHTML = ''
+      return
+    }
+    banner.hidden = false
+    banner.className = `global-banner ${tone === 'success' ? 'is-success' : tone === 'warning' ? 'is-warning' : 'is-error'}`
+    banner.innerHTML = `<span>${esc(message)}</span><button type="button" class="btn btn-ghost btn-sm" id="btn-dismiss-banner">Fechar</button>`
+    const closeBtn = document.getElementById('btn-dismiss-banner')
+    if (closeBtn) closeBtn.addEventListener('click', () => showBanner(''))
+  }
+
+  async function apiJson(url, options = {}) {
+    const res = await fetch(url, {
+      ...options,
+      headers: {
+        Accept: 'application/json',
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers || {}),
+      },
+    })
+    let data = null
+    try {
+      data = await res.json()
+    } catch {
+      data = null
+    }
+    if (!res.ok || (data && data.ok === false)) {
+      throw new Error(data?.error || `Falha na solicitação (${res.status}). Tente novamente.`)
+    }
+    return data
+  }
+
+  function setBusy(btn, busy, busyText) {
+    if (!btn) return
+    if (!btn.dataset.origText) btn.dataset.origText = btn.textContent.trim()
+    btn.disabled = busy
+    btn.classList.toggle('is-busy', busy)
+    const labelEl = btn.querySelector('.btn-label') || btn
+    labelEl.textContent = busy ? (busyText || 'Processando...') : btn.dataset.origText
+  }
+
+  function openConfirm({ title, description, confirmLabel = 'Confirmar', onConfirm }) {
+    const backdrop = document.getElementById('confirm-backdrop')
+    const titleEl = document.getElementById('confirm-title')
+    const descEl = document.getElementById('confirm-desc')
+    const okBtn = document.getElementById('btn-confirm-ok')
+    if (!backdrop || !titleEl || !descEl || !okBtn) return
+    titleEl.textContent = title
+    descEl.textContent = description
+    okBtn.textContent = confirmLabel
+    state.confirmAction = onConfirm
+    backdrop.hidden = false
+    okBtn.focus()
+  }
+
+  function closeConfirm() {
+    const backdrop = document.getElementById('confirm-backdrop')
+    if (backdrop) backdrop.hidden = true
+    state.confirmAction = null
+  }
+
+  function mixHex(hex, targetHex, ratio) {
+    const parse = (h) => {
+      const clean = String(h || '').replace('#', '')
+      const full = clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean
+      if (!/^[0-9a-f]{6}$/i.test(full)) return [128, 96, 80]
+      return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16)]
+    }
+    const [r1, g1, b1] = parse(hex)
+    const [r2, g2, b2] = parse(targetHex)
+    const clamp = (n) => Math.max(0, Math.min(255, Math.round(n)))
+    const toHex = (n) => clamp(n).toString(16).padStart(2, '0')
+    return `#${toHex(r1 + (r2 - r1) * ratio)}${toHex(g1 + (g2 - g1) * ratio)}${toHex(b1 + (b2 - b1) * ratio)}`
+  }
+
+  function isTomorrowIso(hojeStr, targetStr) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(hojeStr || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(targetStr || ''))) {
+      return false
+    }
+    const nextDay = new Date(Date.parse(`${hojeStr}T12:00:00Z`) + 86400000).toISOString().slice(0, 10)
+    return targetStr === nextDay
+  }
+
+  // ---------------- Painterly Wine-Studio Bench Characters ----------------
+  function buildWorkerSvg(station) {
+    const b = station.bancada || {}
+    const uid = esc(station.id || 'worker').replace(/[^a-z0-9_-]/gi, '')
+    const skin = safeHex(b.corPele, '#ddaa7f')
+    const skinHi = mixHex(skin, '#fff3df', 0.34)
+    const skinLo = mixHex(skin, '#6a3824', 0.24)
+    const hair = safeHex(b.corCabelo, '#4b3026')
+    const hairHi = mixHex(hair, '#c99768', 0.26)
+    const hairLo = mixHex(hair, '#1f120e', 0.38)
+    const outline = '#362018'
+
+    const sharedDefs = `
+      <linearGradient id="skin-${uid}" x1="22%" y1="10%" x2="82%" y2="92%">
+        <stop offset="0%" stop-color="${skinHi}"/>
+        <stop offset="58%" stop-color="${skin}"/>
+        <stop offset="100%" stop-color="${skinLo}"/>
+      </linearGradient>
+      <linearGradient id="hair-${uid}" x1="20%" y1="8%" x2="84%" y2="95%">
+        <stop offset="0%" stop-color="${hairHi}"/>
+        <stop offset="52%" stop-color="${hair}"/>
+        <stop offset="100%" stop-color="${hairLo}"/>
+      </linearGradient>
+      <linearGradient id="pants-${uid}" x1="18%" y1="0%" x2="84%" y2="100%">
+        <stop offset="0%" stop-color="#473532"/>
+        <stop offset="100%" stop-color="#2b1e1b"/>
+      </linearGradient>
+      <radialGradient id="lamp-${uid}" cx="36%" cy="22%" r="65%">
+        <stop offset="0%" stop-color="rgba(255, 224, 163, 0.36)"/>
+        <stop offset="100%" stop-color="rgba(255, 224, 163, 0)"/>
+      </radialGradient>
+    `
+
+    const floorShadow = `<ellipse cx="48" cy="121" rx="25" ry="4.8" fill="rgba(36, 20, 14, 0.34)"/>`
+    const legsAndBoots = `
+      <path d="M36 86 C35 98, 35 107, 36 114 L44 114 C45 104, 46 95, 48 89 C50 95, 51 104, 52 114 L60 114 C61 107, 61 98, 60 86 Z"
+            fill="url(#pants-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M34 113 C33 117, 34 120, 39 120 C43 120, 45 119, 45 115 L44 113 Z"
+            fill="#4d2c1e" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M51 113 L51 115 C51 119, 53 120, 58 120 C62 120, 63 117, 62 113 Z"
+            fill="#4d2c1e" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+    `
+
+    if (station.id === '01-pauta') {
+      return `<svg class="worker-svg" viewBox="0 0 96 128" aria-hidden="true">
+        <defs>
+          ${sharedDefs}
+          <linearGradient id="shirt-${uid}" x1="18%" y1="0%" x2="86%" y2="100%">
+            <stop offset="0%" stop-color="#fbf3e4"/>
+            <stop offset="100%" stop-color="#dfd0b6"/>
+          </linearGradient>
+          <linearGradient id="vest-${uid}" x1="20%" y1="5%" x2="85%" y2="95%">
+            <stop offset="0%" stop-color="#cb6e49"/>
+            <stop offset="60%" stop-color="#a84e30"/>
+            <stop offset="100%" stop-color="#7c331c"/>
+          </linearGradient>
+        </defs>
+        ${floorShadow}
+        ${legsAndBoots}
+        <!-- Cream shirt sleeves & torso -->
+        <path d="M29 58 C23 64, 21 75, 25 83 L33 81 C32 74, 33 68, 36 63 Z"
+              fill="url(#shirt-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M67 58 C73 64, 75 74, 71 82 L63 80 C64 73, 63 67, 60 63 Z"
+              fill="url(#shirt-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M33 52 C38 48, 58 48, 63 52 C66 64, 65 78, 63 89 C55 91, 41 91, 33 89 C31 78, 30 64, 33 52 Z"
+              fill="url(#shirt-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <!-- Terracotta waistcoat -->
+        <path d="M35 51 L43 53 L48 64 L53 53 L61 51 C63 63, 63 77, 61 88 C55 90, 41 90, 35 88 C33 77, 33 63, 35 51 Z"
+              fill="url(#vest-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M48 64 L48 89" stroke="${outline}" stroke-width="1.8" stroke-linecap="round"/>
+        <circle cx="44.5" cy="70" r="1.4" fill="#e5be73"/>
+        <circle cx="44.5" cy="79" r="1.4" fill="#e5be73"/>
+        <!-- Neck & Head -->
+        <path d="M43 44 L43 52 C46 54, 50 54, 53 52 L53 44 Z" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M32 32 C31 20, 39 14, 48 14 C57 14, 65 20, 64 32 C64 41, 57 47, 48 47 C39 47, 32 41, 32 32 Z"
+              fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2"/>
+        <!-- Natural wavy hair -->
+        <path d="M31 31 C29 20, 36 11, 48 11 C60 11, 67 19, 65 31 C63 24, 58 20, 52 21 C47 22, 41 19, 36 23 C33 25, 32 28, 31 31 Z"
+              fill="url(#hair-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M39 16 C44 13, 52 13, 57 16" fill="none" stroke="${hairHi}" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/>
+        <!-- Cheek warmth & friendly face -->
+        <ellipse cx="38" cy="37" rx="3.2" ry="1.8" fill="rgba(205, 112, 88, 0.28)"/>
+        <ellipse cx="58" cy="37" rx="3.2" ry="1.8" fill="rgba(205, 112, 88, 0.28)"/>
+        <path d="M39 27 Q42 25.2 44.5 27" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M51.5 27 Q54 25.2 57 27" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+        <ellipse cx="42" cy="32" rx="2.1" ry="2.5" fill="#2a1711"/>
+        <circle cx="41.3" cy="31" r="0.85" fill="#fff7ec"/>
+        <ellipse cx="54" cy="32" rx="2.1" ry="2.5" fill="#2a1711"/>
+        <circle cx="53.3" cy="31" r="0.85" fill="#fff7ec"/>
+        <!-- Round editorial glasses -->
+        <circle cx="42" cy="32" r="4.6" fill="rgba(255, 248, 232, 0.14)" stroke="#5b3a24" stroke-width="1.7"/>
+        <circle cx="54" cy="32" r="4.6" fill="rgba(255, 248, 232, 0.14)" stroke="#5b3a24" stroke-width="1.7"/>
+        <path d="M46.6 32 Q48 31 49.4 32" fill="none" stroke="#5b3a24" stroke-width="1.6"/>
+        <path d="M44.5 40 Q48 42.6 51.5 40" fill="none" stroke="${outline}" stroke-width="1.7" stroke-linecap="round"/>
+        <!-- Editorial notebook & fountain pen -->
+        <g class="worker-prop-notebook">
+          <path d="M24 75 L44 71 C46 71, 47 72, 47 74 L46 88 C46 90, 45 91, 43 91 L24 93 C22 93, 21 92, 21 90 L22 77 C22 76, 23 75, 24 75 Z"
+                fill="#732537" stroke="${outline}" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M26 76 L43 73 L43 88 L26 90 Z" fill="#fbf2e2" stroke="${outline}" stroke-width="1.4" stroke-linejoin="round"/>
+          <path d="M29 79 L40 77.5 M29 83 L39 81.5" stroke="#b99c80" stroke-width="1.3" stroke-linecap="round"/>
+          <circle cx="26" cy="82" r="3.4" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2"/>
+        </g>
+        <g class="worker-prop-pen">
+          <circle cx="67" cy="81" r="3.6" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2"/>
+          <path d="M68 79 L52 70 L50 72 L66 82 Z" fill="#7c273b" stroke="${outline}" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="M52 70 L48 69 L50 72 Z" fill="#e2ba6a" stroke="${outline}" stroke-width="1.3" stroke-linejoin="round"/>
+        </g>
+        <ellipse cx="44" cy="36" rx="26" ry="30" fill="url(#lamp-${uid})" pointer-events="none"/>
+      </svg>`
+    }
+
+    if (station.id === '02-fotografia-carrossel') {
+      return `<svg class="worker-svg" viewBox="0 0 96 128" aria-hidden="true">
+        <defs>
+          ${sharedDefs}
+          <linearGradient id="olive-${uid}" x1="15%" y1="5%" x2="85%" y2="95%">
+            <stop offset="0%" stop-color="#879a6f"/>
+            <stop offset="55%" stop-color="#647751"/>
+            <stop offset="100%" stop-color="#455437"/>
+          </linearGradient>
+          <radialGradient id="lens-${uid}" cx="38%" cy="35%" r="65%">
+            <stop offset="0%" stop-color="#9bd0d8"/>
+            <stop offset="45%" stop-color="#2c4452"/>
+            <stop offset="100%" stop-color="#171e24"/>
+          </radialGradient>
+        </defs>
+        ${floorShadow}
+        ${legsAndBoots}
+        <!-- Olive rolled-sleeve shirt -->
+        <path d="M32 52 C38 48, 57 48, 63 52 C66 64, 65 78, 63 89 C55 91, 41 91, 33 89 C31 78, 30 64, 32 52 Z"
+              fill="url(#olive-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <!-- Rolled sleeves & warm forearms -->
+        <path d="M32 55 C26 59, 23 66, 23 71 L30 72 C31 68, 32 64, 35 61 Z"
+              fill="url(#olive-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M23 71 C21 76, 24 80, 30 79 L35 76" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linecap="round"/>
+        <path d="M63 55 C69 59, 72 66, 71 72 L64 72 C64 68, 63 64, 60 61 Z"
+              fill="url(#olive-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M70 72 C71 77, 67 80, 61 79 L56 76" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linecap="round"/>
+        <!-- Tan leather strap -->
+        <path d="M38 51 C42 64, 49 71, 57 76" fill="none" stroke="#965d35" stroke-width="3.6" stroke-linecap="round"/>
+        <path d="M38 51 C42 64, 49 71, 57 76" fill="none" stroke="${outline}" stroke-width="1.4" stroke-dasharray="1 28" stroke-linecap="round"/>
+        <!-- Neck & Head -->
+        <path d="M43 44 L43 52 C46 54, 50 54, 53 52 L53 44 Z" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M32 31 C32 20, 39 14, 48 14 C57 14, 64 20, 64 31 C64 41, 57 46, 48 46 C39 46, 32 41, 32 31 Z"
+              fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2"/>
+        <!-- Natural tousled hair -->
+        <path d="M31 30 C30 18, 37 11, 48 11 C58 11, 66 18, 64 29 C61 23, 56 20, 50 20 C45 20, 41 18, 36 22 C33 24, 32 27, 31 30 Z"
+              fill="url(#hair-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M40 15 C45 13, 53 13, 58 16" fill="none" stroke="${hairHi}" stroke-width="1.6" stroke-linecap="round" opacity="0.6"/>
+        <!-- Friendly eyes & smile -->
+        <ellipse cx="38" cy="36" rx="3" ry="1.7" fill="rgba(195, 102, 78, 0.25)"/>
+        <ellipse cx="57" cy="36" rx="3" ry="1.7" fill="rgba(195, 102, 78, 0.25)"/>
+        <path d="M38.5 26.5 Q41.5 24.8 44 26.5" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M51 26.5 Q53.5 24.8 56.5 26.5" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+        <ellipse cx="41.5" cy="31.5" rx="2.1" ry="2.5" fill="#2a1711"/>
+        <circle cx="40.8" cy="30.5" r="0.85" fill="#fff7ec"/>
+        <ellipse cx="53.5" cy="31.5" rx="2.1" ry="2.5" fill="#2a1711"/>
+        <circle cx="52.8" cy="30.5" r="0.85" fill="#fff7ec"/>
+        <path d="M44 39.5 Q47.5 42 51 39.5" fill="none" stroke="${outline}" stroke-width="1.7" stroke-linecap="round"/>
+        <!-- Detailed DSLR Camera -->
+        <g class="worker-prop-camera">
+          <path d="M34 65 L40 65 L42 61 L51 61 L53 65 L59 65 C61 65, 62 66, 62 68 L62 81 C62 83, 61 84, 59 84 L34 84 C32 84, 31 83, 31 81 L31 68 C31 66, 32 65, 34 65 Z"
+                fill="#352a2a" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+          <rect x="44" y="61" width="5" height="2.4" rx="1" fill="#d4b16a"/>
+          <circle cx="45" cy="75" r="7.8" fill="#4c3e3d" stroke="${outline}" stroke-width="2"/>
+          <circle cx="45" cy="75" r="5.3" fill="url(#lens-${uid})" stroke="#1f1717" stroke-width="1.4"/>
+          <circle cx="43.2" cy="73.2" r="1.6" fill="#fff8e8" opacity="0.85"/>
+          <circle cx="47" cy="77" r="0.8" fill="#ffe0a6" opacity="0.7"/>
+          <circle cx="32" cy="76" r="3.5" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2"/>
+          <circle cx="59" cy="76" r="3.5" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2"/>
+          <circle class="worker-prop-flash" cx="46.5" cy="61.5" r="9" fill="rgba(255, 245, 214, 0.75)" opacity="0"/>
+        </g>
+        <ellipse cx="44" cy="38" rx="26" ry="30" fill="url(#lamp-${uid})" pointer-events="none"/>
+      </svg>`
+    }
+
+    if (station.id === '03-video') {
+      return `<svg class="worker-svg" viewBox="0 0 96 128" aria-hidden="true">
+        <defs>
+          ${sharedDefs}
+          <linearGradient id="burg-${uid}" x1="18%" y1="5%" x2="86%" y2="95%">
+            <stop offset="0%" stop-color="#8b3448"/>
+            <stop offset="56%" stop-color="#672030"/>
+            <stop offset="100%" stop-color="#44131e"/>
+          </linearGradient>
+        </defs>
+        ${floorShadow}
+        ${legsAndBoots}
+        <!-- Deep burgundy pullover -->
+        <path d="M29 57 C23 64, 22 76, 27 83 L35 81 C33 75, 34 68, 37 64 Z"
+              fill="url(#burg-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M67 57 C73 64, 74 76, 69 83 L61 81 C63 75, 62 68, 59 64 Z"
+              fill="url(#burg-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M32 52 C38 48, 58 48, 64 52 C67 64, 66 78, 63 89 C55 91, 41 91, 33 89 C30 78, 29 64, 32 52 Z"
+              fill="url(#burg-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <!-- Ribbed collar & cuffs -->
+        <path d="M40 50 C44 54, 52 54, 56 50 C54 47, 42 47, 40 50 Z"
+              fill="#551927" stroke="${outline}" stroke-width="2" stroke-linejoin="round"/>
+        <!-- Calm resting hands -->
+        <path d="M34 80 C40 84, 56 84, 62 80" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round" opacity="0.45"/>
+        <ellipse cx="43" cy="82" rx="4.2" ry="3.2" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2"/>
+        <ellipse cx="53" cy="82" rx="4.2" ry="3.2" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2"/>
+        <!-- Neck & Head -->
+        <path d="M43 44 L43 51 C46 53, 50 53, 53 51 L53 44 Z" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M32 31 C32 20, 39 14, 48 14 C57 14, 64 20, 64 31 C64 41, 57 46, 48 46 C39 46, 32 41, 32 31 Z"
+              fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2"/>
+        <!-- Hair -->
+        <path d="M30 33 C29 19, 36 11, 48 11 C60 11, 67 19, 66 33 C63 26, 58 21, 51 20 C45 19, 39 22, 34 26 C32 28, 31 31, 30 33 Z"
+              fill="url(#hair-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <!-- Serene resting expression -->
+        <ellipse cx="38" cy="36" rx="3" ry="1.6" fill="rgba(205, 112, 88, 0.22)"/>
+        <ellipse cx="58" cy="36" rx="3" ry="1.6" fill="rgba(205, 112, 88, 0.22)"/>
+        <path d="M39 27 Q42 25.6 44.5 27" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M51.5 27 Q54 25.6 57 27" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+        <ellipse cx="42" cy="32" rx="2" ry="2.4" fill="#2a1711"/>
+        <circle cx="41.3" cy="31.1" r="0.8" fill="#fff7ec"/>
+        <ellipse cx="54" cy="32" rx="2" ry="2.4" fill="#2a1711"/>
+        <circle cx="53.3" cy="31.1" r="0.8" fill="#fff7ec"/>
+        <path d="M44.5 39.5 Q48 41.5 51.5 39.5" fill="none" stroke="${outline}" stroke-width="1.7" stroke-linecap="round"/>
+        <!-- Studio headphones resting cleanly around neck -->
+        <path d="M37 49 C38 61, 58 61, 59 49" fill="none" stroke="#3c2620" stroke-width="3.6" stroke-linecap="round"/>
+        <ellipse cx="36" cy="54" rx="4.2" ry="5.6" transform="rotate(-12 36 54)" fill="#4b312a" stroke="${outline}" stroke-width="2"/>
+        <ellipse cx="36" cy="54" rx="2.1" ry="3.2" transform="rotate(-12 36 54)" fill="#c89e58"/>
+        <ellipse cx="60" cy="54" rx="4.2" ry="5.6" transform="rotate(12 60 54)" fill="#4b312a" stroke="${outline}" stroke-width="2"/>
+        <ellipse cx="60" cy="54" rx="2.1" ry="3.2" transform="rotate(12 60 54)" fill="#c89e58"/>
+      </svg>`
+    }
+
+    if (station.id === '04-revisao-qa') {
+      return `<svg class="worker-svg" viewBox="0 0 96 128" aria-hidden="true">
+        <defs>
+          ${sharedDefs}
+          <linearGradient id="cream-${uid}" x1="18%" y1="0%" x2="86%" y2="100%">
+            <stop offset="0%" stop-color="#fcf4e6"/>
+            <stop offset="100%" stop-color="#e3d2b6"/>
+          </linearGradient>
+          <linearGradient id="apron-${uid}" x1="18%" y1="8%" x2="85%" y2="95%">
+            <stop offset="0%" stop-color="#ebd39e"/>
+            <stop offset="56%" stop-color="#cfad6b"/>
+            <stop offset="100%" stop-color="#a88444"/>
+          </linearGradient>
+        </defs>
+        ${floorShadow}
+        ${legsAndBoots}
+        <!-- Cream shirt -->
+        <path d="M29 58 C23 64, 21 75, 25 83 L33 81 C32 74, 33 68, 36 63 Z"
+              fill="url(#cream-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M67 58 C73 64, 75 74, 71 82 L63 80 C64 73, 63 67, 60 63 Z"
+              fill="url(#cream-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M33 52 C38 48, 58 48, 63 52 C66 64, 65 78, 63 89 C55 91, 41 91, 33 89 C31 78, 30 64, 33 52 Z"
+              fill="url(#cream-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <!-- Sommelier beige/gold bib apron -->
+        <path d="M40 50 L40 60 L35 62 C33 74, 33 89, 34 100 C43 102, 53 102, 62 100 C63 89, 63 74, 61 62 L56 60 L56 50"
+              fill="url(#apron-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M34 73 L62 73" stroke="#9b7739" stroke-width="2" stroke-linecap="round"/>
+        <path d="M41 80 L55 80 L54 90 L42 90 Z" fill="#dfc182" stroke="${outline}" stroke-width="1.6" stroke-linejoin="round"/>
+        <!-- Neck & Head -->
+        <path d="M43 44 L43 52 C46 54, 50 54, 53 52 L53 44 Z" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M32 32 C31 20, 39 14, 48 14 C57 14, 65 20, 64 32 C64 41, 57 47, 48 47 C39 47, 32 41, 32 32 Z"
+              fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2"/>
+        <!-- Swept auburn hair -->
+        <path d="M31 32 C29 19, 37 11, 48 11 C59 11, 67 19, 65 32 C62 24, 56 20, 49 20 C43 20, 38 22, 34 26 C32 28, 31 30, 31 32 Z"
+              fill="url(#hair-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M38 16 C44 13, 52 13, 58 16" fill="none" stroke="${hairHi}" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/>
+        <!-- Attentive expression -->
+        <ellipse cx="38" cy="37" rx="3" ry="1.7" fill="rgba(205, 112, 88, 0.28)"/>
+        <ellipse cx="58" cy="37" rx="3" ry="1.7" fill="rgba(205, 112, 88, 0.28)"/>
+        <path d="M39 26.8 Q42 24.8 44.5 26.8" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M51.5 26.8 Q54 24.8 57 26.8" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+        <ellipse cx="42" cy="32" rx="2.1" ry="2.5" fill="#2a1711"/>
+        <circle cx="41.3" cy="31" r="0.85" fill="#fff7ec"/>
+        <ellipse cx="54" cy="32" rx="2.1" ry="2.5" fill="#2a1711"/>
+        <circle cx="53.3" cy="31" r="0.85" fill="#fff7ec"/>
+        <path d="M44.5 39.8 Q48 42.2 51.5 39.8" fill="none" stroke="${outline}" stroke-width="1.7" stroke-linecap="round"/>
+        <!-- Clipboard in left hand -->
+        <g class="worker-prop-clipboard">
+          <rect x="18" y="71" width="17" height="22" rx="2.5" fill="#7c4e30" stroke="${outline}" stroke-width="2"/>
+          <rect x="23" y="69" width="7" height="3.5" rx="1" fill="#d4aa5e" stroke="${outline}" stroke-width="1.4"/>
+          <rect x="20.5" y="74" width="12" height="16" rx="1" fill="#fbf3e4"/>
+          <path d="M23 78 L30 78 M23 82 L30 82 M23 86 L28 86" stroke="#b39376" stroke-width="1.4" stroke-linecap="round"/>
+          <circle cx="26" cy="82" r="3.4" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2"/>
+        </g>
+        <!-- Brass magnifying glass in right hand -->
+        <g class="worker-prop-loupe">
+          <path d="M68 80 L74 71" stroke="#6d4329" stroke-width="3.4" stroke-linecap="round"/>
+          <path d="M68 80 L74 71" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+          <circle cx="77" cy="64" r="7.5" fill="rgba(232, 245, 248, 0.45)" stroke="#c99b4a" stroke-width="2.8"/>
+          <circle cx="77" cy="64" r="8.6" fill="none" stroke="${outline}" stroke-width="1.5"/>
+          <path d="M73.5 60.5 Q76 58.5 79 59.5" fill="none" stroke="#fffaf0" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="67" cy="81" r="3.5" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2"/>
+        </g>
+        <ellipse cx="44" cy="36" rx="26" ry="30" fill="url(#lamp-${uid})" pointer-events="none"/>
+      </svg>`
+    }
+
+    // 05-publicacao: slate-blue cardigan + warm editorial tablet & mug
+    return `<svg class="worker-svg" viewBox="0 0 96 128" aria-hidden="true">
+      <defs>
+        ${sharedDefs}
+        <linearGradient id="cardigan-${uid}" x1="18%" y1="5%" x2="86%" y2="95%">
+          <stop offset="0%" stop-color="#6a8396"/>
+          <stop offset="56%" stop-color="#4e6475"/>
+          <stop offset="100%" stop-color="#344552"/>
+        </linearGradient>
+        <radialGradient id="tablet-glow-${uid}" cx="50%" cy="50%" r="55%">
+          <stop offset="0%" stop-color="rgba(255, 224, 150, 0.85)"/>
+          <stop offset="100%" stop-color="rgba(255, 224, 150, 0)"/>
+        </radialGradient>
+      </defs>
+      ${floorShadow}
+      ${legsAndBoots}
+      <!-- Inner cream tee & slate-blue cardigan -->
+      <path d="M29 58 C23 64, 21 75, 25 83 L33 81 C32 74, 33 68, 36 63 Z"
+            fill="url(#cardigan-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M67 58 C73 64, 75 74, 71 82 L63 80 C64 73, 63 67, 60 63 Z"
+            fill="url(#cardigan-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M33 52 C38 48, 58 48, 63 52 C66 64, 65 78, 63 89 C55 91, 41 91, 33 89 C31 78, 30 64, 33 52 Z"
+            fill="url(#cardigan-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M41 50 L48 68 L55 50 Z" fill="#f5ead8" stroke="${outline}" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M48 68 L48 89" stroke="${outline}" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="44.5" cy="73" r="1.3" fill="#c79e63"/>
+      <circle cx="44.5" cy="81" r="1.3" fill="#c79e63"/>
+      <!-- Neck & Head -->
+      <path d="M43 44 L43 52 C46 54, 50 54, 53 52 L53 44 Z" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M32 32 C31 20, 39 14, 48 14 C57 14, 65 20, 64 32 C64 41, 57 47, 48 47 C39 47, 32 41, 32 32 Z"
+            fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2.2"/>
+      <!-- Textured short hair -->
+      <path d="M31 29 C30 18, 37 11, 48 11 C59 11, 66 18, 65 29 C62 23, 56 20, 48 20 C40 20, 34 23, 31 29 Z"
+            fill="url(#hair-${uid})" stroke="${outline}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M38 15 C44 13, 52 13, 58 15" fill="none" stroke="${hairHi}" stroke-width="1.6" stroke-linecap="round" opacity="0.55"/>
+      <!-- Warm expression -->
+      <ellipse cx="38" cy="37" rx="3" ry="1.7" fill="rgba(195, 102, 78, 0.22)"/>
+      <ellipse cx="58" cy="37" rx="3" ry="1.7" fill="rgba(195, 102, 78, 0.22)"/>
+      <path d="M39 27 Q42 25.2 44.5 27" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="M51.5 27 Q54 25.2 57 27" fill="none" stroke="${outline}" stroke-width="1.6" stroke-linecap="round"/>
+      <ellipse cx="42" cy="32" rx="2.1" ry="2.5" fill="#2a1711"/>
+      <circle cx="41.3" cy="31" r="0.85" fill="#fff7ec"/>
+      <ellipse cx="54" cy="32" rx="2.1" ry="2.5" fill="#2a1711"/>
+      <circle cx="53.3" cy="31" r="0.85" fill="#fff7ec"/>
+      <path d="M44.5 39.5 Q48 42 51.5 39.5" fill="none" stroke="${outline}" stroke-width="1.7" stroke-linecap="round"/>
+      <!-- Warm editorial tablet -->
+      <g class="worker-prop-tablet">
+        <ellipse class="worker-prop-glow" cx="28" cy="79" rx="15" ry="13" fill="url(#tablet-glow-${uid})" opacity="0"/>
+        <rect x="17" y="70" width="21" height="16" rx="3" transform="rotate(-8 27 78)" fill="#3b2923" stroke="${outline}" stroke-width="2"/>
+        <rect x="19.5" y="72.5" width="16" height="11" rx="1.5" transform="rotate(-8 27 78)" fill="#f8ecd2"/>
+        <path d="M22 76 L31 74.8 M22.5 79.5 L29 78.7" stroke="#8c3648" stroke-width="1.5" stroke-linecap="round"/>
+        <circle cx="28" cy="83" r="3.4" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2"/>
+      </g>
+      <!-- Warm ceramic mug -->
+      <g class="worker-prop-mug">
+        <path d="M65 75 L73 75 C74 75, 74 84, 72 84 L66 84 C64 84, 64 75, 65 75 Z"
+              fill="#e9dac3" stroke="${outline}" stroke-width="1.9" stroke-linejoin="round"/>
+        <path d="M73 77 C76 77, 76 82, 73 82" fill="none" stroke="${outline}" stroke-width="1.8"/>
+        <path d="M68 72 Q67 69.5 69 67.5" fill="none" stroke="rgba(255, 246, 228, 0.72)" stroke-width="1.4" stroke-linecap="round"/>
+        <circle cx="66" cy="81" r="3.4" fill="url(#skin-${uid})" stroke="${outline}" stroke-width="2"/>
+      </g>
+      <ellipse cx="44" cy="36" rx="26" ry="30" fill="url(#lamp-${uid})" pointer-events="none"/>
+    </svg>`
+  }
+
+  // ---------------- Topbar & Health Rendering ----------------
+  function renderTopbar() {
+    const snap = state.snapshot || {}
+    const config = snap.config || {}
+    const saude = snap.saude || {}
+    const pausada = config.pausada === 'true'
+    const modo = config.modo_operacao === 'autopilot' ? 'autopilot' : 'homologacao'
+
+    const clockEl = document.getElementById('clock-chip')
+    if (clockEl) {
+      clockEl.textContent = `${snap.agora || ''} · ${snap.fuso || 'America/Campo_Grande'}`
+    }
+
+    const btnHomolog = document.getElementById('btn-mode-homologacao')
+    const btnAuto = document.getElementById('btn-mode-autopilot')
+    if (btnHomolog && btnAuto) {
+      btnHomolog.classList.toggle('is-active', modo === 'homologacao')
+      btnHomolog.setAttribute('aria-pressed', modo === 'homologacao' ? 'true' : 'false')
+      btnAuto.classList.toggle('is-active', modo === 'autopilot')
+      btnAuto.setAttribute('aria-pressed', modo === 'autopilot' ? 'true' : 'false')
+    }
+
+    const btnPause = document.getElementById('btn-pause-toggle')
+    if (btnPause) {
+      btnPause.classList.toggle('is-paused', pausada)
+      btnPause.setAttribute('aria-pressed', pausada ? 'true' : 'false')
+      btnPause.textContent = pausada ? 'Retomar Fábrica' : 'Pausar Fábrica'
+    }
+
+    const btnProduce = document.getElementById('btn-produce-lot')
+    if (btnProduce && !btnProduce.classList.contains('is-busy')) {
+      btnProduce.disabled = pausada
+      btnProduce.title = pausada ? 'Retome a fábrica para iniciar uma nova produção' : ''
+    }
+
+    // SSE Pill
+    const pillSse = document.getElementById('pill-sse')
+    if (pillSse) {
+      const textEl = pillSse.querySelector('.pill-text')
+      pillSse.classList.remove('pill-green', 'pill-amber', 'pill-crimson', 'pill-slate')
+      if (state.sseStatus === 'live') {
+        pillSse.classList.add('pill-green')
+        textEl.textContent = 'Ao vivo (SSE)'
+      } else if (state.sseStatus === 'offline') {
+        pillSse.classList.add('pill-crimson')
+        textEl.textContent = 'Offline'
+      } else {
+        pillSse.classList.add('pill-amber')
+        textEl.textContent = 'Reconectando...'
+      }
+    }
+
+    // Supabase Pill
+    const pillSupa = document.getElementById('btn-health-supabase')
+    if (pillSupa) {
+      const textEl = pillSupa.querySelector('.pill-text')
+      pillSupa.classList.remove('pill-green', 'pill-amber', 'pill-crimson', 'pill-slate')
+      const cat = state.catalog
+      const storageOk = Boolean(saude.supabase?.storagePronto)
+      if (cat && cat.supabaseOnline && storageOk) {
+        pillSupa.classList.add('pill-green')
+        textEl.textContent = `Supabase (${cat.totalVinhos})`
+      } else if (cat && cat.supabaseOnline) {
+        pillSupa.classList.add('pill-amber')
+        textEl.textContent = `Catálogo (${cat.totalVinhos}) · Storage pend.`
+      } else if (cat && !cat.supabaseOnline) {
+        pillSupa.classList.add('pill-amber')
+        textEl.textContent = cat.fonte === 'cache' ? 'Catálogo em cache' : 'Supabase indisponível'
+      } else {
+        pillSupa.classList.add(saude.supabase?.urlConfigurada ? 'pill-slate' : 'pill-amber')
+        textEl.textContent = 'Supabase Catálogo'
+      }
+      pillSupa.setAttribute('aria-expanded', state.healthOpen ? 'true' : 'false')
+    }
+
+    // Meta Pill
+    const pillMeta = document.getElementById('btn-health-meta')
+    if (pillMeta) {
+      const textEl = pillMeta.querySelector('.pill-text')
+      const pend = Array.isArray(saude.pendencias) ? saude.pendencias : []
+      const ready = Boolean(saude.meta?.prontaParaPublicar)
+      pillMeta.classList.remove('pill-green', 'pill-amber', 'pill-crimson', 'pill-slate')
+      pillMeta.classList.add(ready ? 'pill-green' : 'pill-amber')
+      textEl.textContent = ready ? 'Meta Graph API' : `Meta (${pend.length} pend.)`
+      pillMeta.setAttribute('aria-expanded', state.healthOpen ? 'true' : 'false')
+    }
+
+    renderHealthPanel()
+  }
+
+  function renderHealthPanel() {
+    const panel = document.getElementById('health-panel')
+    if (!panel) return
+    panel.hidden = !state.healthOpen
+    if (!state.healthOpen) return
+
+    const saude = state.snapshot?.saude || {}
+    const supa = saude.supabase || {}
+    const meta = saude.meta || {}
+    const pendencias = Array.isArray(saude.pendencias) ? saude.pendencias : []
+    const cat = state.catalog
+
+    const checkRow = (ok, label) =>
+      `<li><span class="health-mark ${ok ? 'is-ok' : 'is-warn'}" aria-hidden="true">${ok ? '✓' : '!'}</span><span>${esc(label)}</span></li>`
+
+    panel.innerHTML = `
+      <div class="health-panel-grid">
+        <div class="health-box">
+          <div class="health-box-head">
+            <h3 class="health-box-title">Supabase Catálogo &amp; Storage</h3>
+            <span class="status-pill ${supa.storagePronto ? 'is-green' : 'is-amber'}">${supa.storagePronto ? 'Pronto' : 'Pendente'}</span>
+          </div>
+          <ul class="health-checklist">
+            ${checkRow(Boolean(supa.urlConfigurada), 'VINHEDO_SUPABASE_URL configurada')}
+            ${checkRow(Boolean(cat ? cat.supabaseOnline : supa.anonConfigurada), cat ? (cat.supabaseOnline ? `Catálogo online (${cat.totalVinhos} vinhos)` : `Catálogo via ${cat.fonte || 'offline'}${cat.erroSupabase ? ': ' + cat.erroSupabase : ''}`) : 'Leitura de catálogo via anon key')}
+            ${checkRow(Boolean(supa.serviceRoleConfigurada), `VINHEDO_SUPABASE_SERVICE_ROLE_KEY (bucket ${supa.bucket || 'instagram-fabrica'})`)}
+          </ul>
+        </div>
+        <div class="health-box">
+          <div class="health-box-head">
+            <h3 class="health-box-title">Meta Graph API (${esc(meta.graphVersion || 'v26.0')})</h3>
+            <span class="status-pill ${meta.prontaParaPublicar ? 'is-green' : 'is-amber'}">${meta.prontaParaPublicar ? 'Pronta para publicar' : 'Modo Dry-Run / Homologação'}</span>
+          </div>
+          <ul class="health-checklist">
+            ${checkRow(Boolean(meta.igUserIdConfigurado), 'META_IG_USER_ID (@vinhedovirtual)')}
+            ${checkRow(Boolean(meta.tokenConfigurado), 'META_ACCESS_TOKEN (instagram_content_publish)')}
+            ${checkRow(Boolean(meta.prontaParaPublicar), 'Publicação real habilitada')}
+          </ul>
+        </div>
+        <div class="health-box">
+          <div class="health-box-head">
+            <h3 class="health-box-title">Pendências de configuração (.env.local)</h3>
+            <span class="status-pill ${pendencias.length === 0 ? 'is-green' : 'is-amber'}">${pendencias.length}</span>
+          </div>
+          <ul class="health-checklist">
+            ${
+              pendencias.length
+                ? pendencias.map((p) => checkRow(false, p)).join('')
+                : checkRow(true, 'Nenhuma pendência encontrada. Todas as integrações estão prontas.')
+            }
+          </ul>
+        </div>
+      </div>
+      <div class="health-close-row">
+        <button type="button" id="btn-close-health" class="btn btn-secondary btn-sm">Fechar diagnóstico</button>
+      </div>
+    `
+    const closeBtn = document.getElementById('btn-close-health')
+    if (closeBtn) {
+      closeBtn.addEventListener('click', () => {
+        state.healthOpen = false
+        renderTopbar()
+      })
+    }
+  }
+
+  // ---------------- Living Factory Floor ----------------
+  function mapPieceToStation(peca, estacoes) {
+    const activeMatch = (estacoes || []).find(
+      (s) =>
+        s.pecaAtual === peca.id &&
+        (!s.diaAtual || s.diaAtual === peca.dia) &&
+        ['trabalhando', 'revisando', 'publicando', 'aguardando', 'erro'].includes(s.status)
+    )
+    if (activeMatch) return activeMatch.id
+
+    if (['publicado', 'agendada', 'reservado', 'incerto', 'aprovado'].includes(peca.estado)) {
+      return '05-publicacao'
+    }
+    if (peca.estado === 'ajuste') {
+      return '02-fotografia-carrossel'
+    }
+    if (peca.estado === 'descartado') {
+      return '04-revisao-qa'
+    }
+    if (peca.qaStatus === 'aprovado' || peca.qaStatus === 'reprovado' || (peca.slides && peca.slides.length > 0)) {
+      return '04-revisao-qa'
+    }
+    return '01-pauta'
+  }
+
+  function renderStudioAndConveyor() {
+    const baysEl = document.getElementById('studio-bays')
+    const conveyorEl = document.getElementById('conveyor-grid')
+    if (!baysEl || !conveyorEl) return
+
+    const estacoes = state.snapshot?.estacoes || []
+    const pecas = state.snapshot?.lote?.pecas || []
+
+    baysEl.innerHTML = estacoes
+      .map((s) => {
+        const working = ['trabalhando', 'revisando', 'publicando'].includes(s.status)
+        const isStandby = s.status === 'standby' || !s.ativo
+        const isError = s.status === 'erro'
+        const isSelected = state.activeStationId === s.id
+        const pct = Math.max(0, Math.min(100, Number(s.progresso) || 0))
+        const statusText = STATUS_LABELS[s.status] || s.status
+
+        return `
+          <button
+            type="button"
+            class="station-bay ${working ? 'is-working' : ''} ${isStandby ? 'is-standby' : ''} ${isError ? 'is-error' : ''} ${isSelected ? 'is-selected' : ''}"
+            data-station="${esc(s.id)}"
+            data-status="${esc(s.status)}"
+            data-anim="${esc(s.bancada?.anim || 'idle')}"
+            aria-label="Estação ${esc(s.numero)} ${esc(s.titulo)} — ${esc(statusText)}"
+          >
+            <span class="bay-lamp-glow" aria-hidden="true"></span>
+            <span class="bay-flash" aria-hidden="true"></span>
+            <span class="bay-badge">
+              <span class="bay-badge-dot" aria-hidden="true"></span>
+              <span class="bay-badge-num">${esc(s.numero)}</span>
+              <span class="bay-badge-name">${esc(s.nome)}</span>
+              ${isStandby ? '<span class="bay-standby-tag">Fase 2</span>' : ''}
+            </span>
+            <span class="task-bubble">
+              <span class="task-bubble-row">
+                <span class="task-bubble-status">${esc(statusText)}</span>
+                <span class="task-bubble-pct">${pct}%</span>
+              </span>
+              <span class="task-bubble-text">${esc(s.tarefa || s.descricao)}</span>
+              <span class="task-progress-track">
+                <span class="task-progress-fill" data-pct="${pct}"></span>
+              </span>
+            </span>
+            <span class="worker-rig worker-figure" aria-hidden="true">
+              <span class="worker-shadow"></span>
+              ${buildWorkerSvg(s)}
+            </span>
+          </button>
+        `
+      })
+      .join('')
+
+    // Set progress bar widths via DOM (no inline style strings in HTML)
+    baysEl.querySelectorAll('.task-progress-fill').forEach((bar) => {
+      bar.style.width = `${Number(bar.dataset.pct) || 0}%`
+    })
+
+    baysEl.querySelectorAll('.station-bay').forEach((btn) => {
+      btn.addEventListener('click', () => openInspector(btn.dataset.station))
+    })
+
+    // Conveyor 5 columns
+    const grouped = new Map(estacoes.map((s) => [s.id, []]))
+    for (const p of pecas) {
+      const targetId = mapPieceToStation(p, estacoes)
+      if (!grouped.has(targetId)) grouped.set(targetId, [])
+      grouped.get(targetId).push(p)
+    }
+
+    conveyorEl.innerHTML = estacoes
+      .map((s) => {
+        const list = grouped.get(s.id) || []
+        const isStandby = s.status === 'standby' || !s.ativo
+        const laneHtml = list.length
+          ? list
+              .map(
+                (p) => `
+              <button
+                type="button"
+                class="conveyor-token"
+                data-piece-target="piece-${esc(p.dia)}-${esc(p.id)}"
+                title="${esc(p.vinho || p.titulo)} · ${esc(PIECE_LABELS[p.estado] || p.estado)}"
+              >
+                <span class="conveyor-token-id">${esc(p.id)}</span>
+                <span class="conveyor-token-label">${esc(p.formato)}</span>
+                <span class="conveyor-token-state">${esc(p.hora || '')}</span>
+              </button>`
+              )
+              .join('')
+          : `<span class="conveyor-empty">${isStandby ? 'Fase 2 em espera' : 'Sem peças nesta etapa'}</span>`
+
+        return `
+          <div class="conveyor-col ${isStandby ? 'is-standby' : ''}">
+            <div>
+              <div class="conveyor-col-head">
+                <span class="conveyor-col-title">${esc(s.numero)} · ${esc(s.nome)}</span>
+              </div>
+              <div class="conveyor-col-role">${esc(s.papel)}</div>
+            </div>
+            <div class="conveyor-lane">${laneHtml}</div>
+            <button type="button" class="conveyor-inspect-btn" data-inspect-station="${esc(s.id)}">Inspecionar →</button>
+          </div>
+        `
+      })
+      .join('')
+
+    conveyorEl.querySelectorAll('[data-inspect-station]').forEach((btn) => {
+      btn.addEventListener('click', () => openInspector(btn.dataset.inspectStation))
+    })
+
+    conveyorEl.querySelectorAll('[data-piece-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = document.getElementById(btn.dataset.pieceTarget)
+        if (card) {
+          card.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+      })
+    })
+  }
+
+  // ---------------- Weekly Strip ----------------
+  function renderWeeklyStrip() {
+    const stripEl = document.getElementById('weekly-strip')
+    const detailEl = document.getElementById('weekly-detail')
+    const summaryEl = document.getElementById('catalog-summary')
+    if (!stripEl || !detailEl) return
+
+    const snap = state.snapshot || {}
+    const gradeHoje = snap.gradeHoje
+    const gradeLote = snap.gradeLote
+    const rawMatrix = state.catalog?.gradeSemanal || FALLBACK_MATRIX
+    const byDay = new Map(rawMatrix.map((d) => [d.diaSemana, d]))
+    if (gradeHoje) byDay.set(gradeHoje.diaSemana, gradeHoje)
+    if (gradeLote) byDay.set(gradeLote.diaSemana, gradeLote)
+
+    const todayIdx = gradeHoje?.diaSemana ?? new Date().getDay()
+    const lotIdx = gradeLote?.diaSemana ?? null
+    const lotIsTomorrow = isTomorrowIso(snap.hoje, snap.lote?.diaAtual)
+    const ordered = WEEK_ORDER.map((idx) => byDay.get(idx)).filter(Boolean)
+
+    stripEl.innerHTML = ordered
+      .map((d) => {
+        const isToday = d.diaSemana === todayIdx
+        const isLot = lotIdx !== null && d.diaSemana === lotIdx
+        const isSelected = d.diaSemana === state.selectedWeekDay
+        const mix = (d.pecas || []).map((p) => p.formato).join(' + ')
+
+        let badgeHtml = ''
+        if (isToday && isLot) {
+          badgeHtml = '<span class="day-pill-badge is-today is-lot" title="Dia atual e lote aberto na mesa">Hoje · Lote</span>'
+        } else if (isToday) {
+          badgeHtml = '<span class="day-pill-badge is-today" title="Dia atual">Hoje</span>'
+        } else if (isLot) {
+          const lotLabel = lotIsTomorrow ? 'Amanhã' : 'Lote'
+          const lotTitle = lotIsTomorrow ? 'Lote de amanhã aberto para aprovação na mesa' : 'Lote aberto na mesa'
+          badgeHtml = `<span class="day-pill-badge is-lot" title="${lotTitle}">${esc(lotLabel)}</span>`
+        }
+
+        return `
+          <button
+            type="button"
+            class="day-pill ${isToday ? 'is-today' : ''} ${isLot ? 'is-lot' : ''} ${isSelected ? 'is-selected' : ''}"
+            data-weekday="${d.diaSemana}"
+          >
+            <div class="day-pill-head">
+              <span class="day-pill-name">${esc(d.sigla)}</span>
+              ${badgeHtml}
+            </div>
+            <div class="day-pill-mix">${esc(mix)}</div>
+          </button>
+        `
+      })
+      .join('')
+
+    stripEl.querySelectorAll('[data-weekday]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.selectedWeekDay = Number(btn.dataset.weekday)
+        state.weekDayManuallySelected = true
+        renderWeeklyStrip()
+      })
+    })
+
+    const activeDay = byDay.get(state.selectedWeekDay) || gradeLote || gradeHoje || ordered[0]
+    if (activeDay) {
+      const chips = (activeDay.pecas || [])
+        .map((p) => `<span class="weekly-piece-chip"><strong>${esc(p.id)} · ${esc(p.formato)}</strong> (${esc(p.horario)}) — ${esc(p.papel)}</span>`)
+        .join('')
+      detailEl.innerHTML = `
+        <div class="weekly-detail-pieces">${chips}</div>
+        <div><strong>Foco:</strong> ${esc(activeDay.objetivoAlgoritmo || '')}</div>
+      `
+    }
+
+    if (summaryEl) {
+      if (state.catalog) {
+        const c = state.catalog
+        summaryEl.textContent = `${c.totalVinhos} vinhos ativos · ${c.comFotoLocal} com foto local · fonte ${c.fonte === 'supabase' ? 'Supabase ao vivo' : 'cache local'}`
+      } else {
+        summaryEl.textContent = 'Consultando estoque e fotos locais...'
+      }
+    }
+  }
+
+  // ---------------- Approval Desk & Carousel ----------------
+  function pieceKey(p) {
+    return `${p.dia}::${p.id}::${p.versao}`
+  }
+
+  function renderDeskControls() {
+    const lote = state.snapshot?.lote || {}
+    const isHist = Boolean(lote.historico)
+    const tabDesk = document.getElementById('tab-approval-desk')
+    const tabHist = document.getElementById('tab-lot-history')
+    const pendingBadge = document.getElementById('pending-badge')
+    const daySelect = document.getElementById('day-select')
+
+    if (tabDesk && tabHist) {
+      tabDesk.classList.toggle('is-active', !isHist)
+      tabDesk.setAttribute('aria-selected', !isHist ? 'true' : 'false')
+      tabHist.classList.toggle('is-active', isHist)
+      tabHist.setAttribute('aria-selected', isHist ? 'true' : 'false')
+    }
+
+    if (pendingBadge) {
+      pendingBadge.textContent = String(lote.pendentes ?? 0)
+    }
+
+    if (daySelect) {
+      const daysList = Array.isArray(lote.diasDisponiveis) ? lote.diasDisponiveis : []
+      if (!daysList.length) {
+        daySelect.innerHTML = '<option value="">Nenhum lote</option>'
+        daySelect.disabled = true
+      } else {
+        daySelect.disabled = false
+        daySelect.innerHTML = daysList
+          .map((d) => `<option value="${esc(d)}" ${d === lote.diaAtual ? 'selected' : ''}>${esc(d)}</option>`)
+          .join('')
+      }
+    }
+  }
+
+  function qaBadgeClass(qaStatus) {
+    if (qaStatus === 'aprovado') return 'is-green'
+    if (qaStatus === 'reprovado') return 'is-crimson'
+    return 'is-amber'
+  }
+
+  function stateBadgeClass(peca) {
+    if (peca.expirada && peca.estado === 'pendente') return 'is-crimson'
+    if (['aprovado', 'publicado'].includes(peca.estado)) return 'is-green'
+    if (['ajuste', 'incerto'].includes(peca.estado)) return 'is-amber'
+    if (peca.estado === 'descartado') return 'is-crimson'
+    if (['reservado', 'agendada'].includes(peca.estado)) return 'is-burgundy'
+    return ''
+  }
+
+  function renderMediaStage(peca) {
+    const key = pieceKey(peca)
+    const slides = Array.isArray(peca.slides) ? peca.slides : []
+    const baseSrc = `/midia/${encodeURIComponent(peca.dia)}/${encodeURIComponent(peca.id)}/${encodeURIComponent(peca.versao)}`
+
+    if (peca.formato === 'Reel') {
+      return `
+        <div class="media-stage">
+          <div class="media-viewport">
+            <video controls preload="metadata" src="${baseSrc}/0"></video>
+          </div>
+        </div>
+      `
+    }
+
+    if (peca.formato === 'Carrossel' && slides.length > 1) {
+      const idx = Math.max(0, Math.min(slides.length - 1, state.carouselSlide.get(key) || 0))
+      const thumbsHtml = slides
+        .map(
+          (s, i) => `
+          <button
+            type="button"
+            class="carousel-thumb-btn ${i === idx ? 'is-active' : ''}"
+            data-slide-jump="${i}"
+            data-piece-key="${esc(key)}"
+            aria-label="Ir para slide ${i + 1} de ${slides.length}"
+          >
+            <img src="${baseSrc}/${i}" alt="Miniatura do slide ${i + 1}" loading="lazy" decoding="async">
+          </button>`
+        )
+        .join('')
+
+      return `
+        <div class="media-stage" data-carousel-key="${esc(key)}" tabindex="0" aria-label="Visualizador de carrossel">
+          <div class="media-viewport">
+            <img class="piece-media-img" src="${baseSrc}/${idx}" alt="${esc(peca.titulo)} — Slide ${idx + 1}" decoding="async">
+            <span class="carousel-counter">Slide ${idx + 1} / ${slides.length}</span>
+            <button type="button" class="carousel-nav carousel-prev" data-slide-step="-1" data-piece-key="${esc(key)}" aria-label="Slide anterior">←</button>
+            <button type="button" class="carousel-nav carousel-next" data-slide-step="1" data-piece-key="${esc(key)}" aria-label="Próximo slide">→</button>
+          </div>
+          <div class="carousel-thumbs">${thumbsHtml}</div>
+        </div>
+      `
+    }
+
+    return `
+      <div class="media-stage">
+        <div class="media-viewport">
+          <img class="piece-media-img" src="${baseSrc}/0" alt="${esc(peca.titulo || peca.formato)}" decoding="async">
+        </div>
+      </div>
+    `
+  }
+
+  function renderTrackingBlock(peca) {
+    const entries = []
+    if (peca.agendadoPara) entries.push(['Agendado para', esc(peca.agendadoPara)])
+    if (peca.registroAgendamento) entries.push(['Registro na Meta', esc(peca.registroAgendamento)])
+    if (peca.confirmadoEm) entries.push(['Confirmado em', esc(formatTimeShort(peca.confirmadoEm))])
+    if (peca.publicacaoId) entries.push(['ID Publicação', esc(peca.publicacaoId)])
+    const link = safeHref(peca.permalink)
+    if (link) {
+      entries.push(['Permalink', `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">Abrir publicação no Instagram ↗</a>`])
+    }
+    if (!entries.length) return ''
+    return `<dl class="tracking-dl">${entries.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`
+  }
+
+  function renderPieces() {
+    renderDeskControls()
+    const container = document.getElementById('pieces-container')
+    if (!container) return
+
+    const lote = state.snapshot?.lote || {}
+    const pecas = Array.isArray(lote.pecas) ? lote.pecas : []
+    const isHist = Boolean(lote.historico)
+    const pausada = state.snapshot?.config?.pausada === 'true'
+
+    if (!pecas.length) {
+      if (isHist) {
+        container.innerHTML = `
+          <div class="empty-state-card">
+            <h3 class="empty-state-title">Nenhum lote encontrado no histórico</h3>
+            <p class="empty-state-desc">Quando novos lotes forem produzidos e concluídos, eles aparecerão aqui com suas versões, notas de QA e comprovantes da Meta.</p>
+            <button type="button" id="btn-empty-go-desk" class="btn btn-primary">Ir para Mesa de aprovação</button>
+          </div>
+        `
+        const goBtn = document.getElementById('btn-empty-go-desk')
+        if (goBtn) goBtn.addEventListener('click', () => switchView(null, false))
+      } else {
+        container.innerHTML = `
+          <div class="empty-state-card">
+            <h3 class="empty-state-title">Nenhuma peça aguardando aprovação</h3>
+            <p class="empty-state-desc">O lote ativo está vazio. Acione a esteira para a Estação 01 consultar o catálogo no Supabase, escolher os rótulos e gerar as peças para sua revisão.</p>
+            <button type="button" id="btn-empty-produce" class="btn btn-primary" ${pausada ? 'disabled' : ''}>Produzir lote agora</button>
+          </div>
+        `
+        const prodBtn = document.getElementById('btn-empty-produce')
+        if (prodBtn) prodBtn.addEventListener('click', () => triggerProduceLot(prodBtn))
+      }
+      return
+    }
+
+    container.innerHTML = pecas
+      .map((p) => {
+        const key = pieceKey(p)
+        const locked = p.expirada || ['descartado', 'reservado', 'agendada', 'incerto', 'publicado'].includes(p.estado)
+        const canPublish = !p.expirada && ['pendente', 'aprovado'].includes(p.estado)
+        const savedNote = state.pieceNotes.has(key) ? state.pieceNotes.get(key) : ''
+        const dryPlan = state.dryRunPlans.get(key)
+        const stateLabel = p.expirada && p.estado === 'pendente' ? 'Horário expirado' : PIECE_LABELS[p.estado] || p.estado
+
+        return `
+          <article id="piece-${esc(p.dia)}-${esc(p.id)}" class="piece-card" data-piece-key="${esc(key)}">
+            <header class="piece-card-header">
+              <div class="piece-ident">
+                <span class="piece-id-badge">${esc(p.id)}</span>
+                <span class="piece-format-tag">${esc(p.formato)}${p.totalSlides > 1 ? ` · ${p.totalSlides} slides` : ''}</span>
+                <span class="piece-time">${esc(p.dia)} · ${esc(p.hora || '--:--')} CG</span>
+                <span class="piece-wine-title">${esc(p.vinho || p.titulo)}</span>
+              </div>
+              <div class="piece-badges">
+                <span class="status-pill ${qaBadgeClass(p.qaStatus)}" title="${esc(p.qaNotas || 'Sem notas de QA')}">${esc(QA_LABELS[p.qaStatus] || 'QA Pendente')}</span>
+                <span class="status-pill ${stateBadgeClass(p)}">${esc(stateLabel)}</span>
+              </div>
+            </header>
+
+            <div class="piece-body">
+              ${renderMediaStage(p)}
+
+              <div class="piece-details">
+                <div class="piece-meta-grid">
+                  <div class="piece-meta-item"><strong>Título</strong><span>${esc(p.titulo || '—')}</span></div>
+                  <div class="piece-meta-item"><strong>Objetivo</strong><span>${esc(p.objetivo || '—')}</span></div>
+                  <div class="piece-meta-item"><strong>Cenário</strong><span>${esc(p.cenario || '—')}</span></div>
+                </div>
+
+                ${
+                  p.qaNotas
+                    ? `<div class="qa-note-box is-${esc(p.qaStatus)}"><strong>Parecer do QA Autônomo:</strong> ${esc(p.qaNotas)}</div>`
+                    : ''
+                }
+
+                ${
+                  p.motivo
+                    ? `<div class="qa-note-box is-reprovado"><strong>Observação registrada:</strong> ${esc(p.motivo)}</div>`
+                    : ''
+                }
+
+                <div class="caption-card">
+                  <div class="caption-head">
+                    <span class="caption-label">${p.formato === 'Story' ? 'Transcrição do Story (texto na imagem · Stories via API não levam legenda)' : `Legenda para ${esc(p.conta || '@vinhedovirtual')}`}</span>
+                    <div class="caption-meta">
+                      <span class="caption-count">${String(p.legenda || '').length} / 2.200</span>
+                      <button type="button" class="btn btn-secondary btn-sm" data-copy-caption="${esc(key)}">Copiar legenda</button>
+                    </div>
+                  </div>
+                  <p class="caption-text">${esc(p.legenda)}</p>
+                </div>
+
+                ${renderTrackingBlock(p)}
+
+                <div class="decision-box">
+                  ${
+                    !locked
+                      ? `
+                    <label class="decision-label" for="nota-${esc(p.dia)}-${esc(p.id)}">O que você mudaria?</label>
+                    <textarea
+                      id="nota-${esc(p.dia)}-${esc(p.id)}"
+                      class="decision-textarea"
+                      data-note-key="${esc(key)}"
+                      placeholder="Ex.: reduzir texto do slide 2, trocar cenário ou aprovar como está..."
+                    >${esc(savedNote)}</textarea>
+                    <div class="field-error" data-note-error="${esc(key)}" hidden></div>
+                    <div class="decision-actions">
+                      <button type="button" class="btn btn-success" data-decide="aprovado" data-piece-key="${esc(key)}">Aprovar</button>
+                      <button type="button" class="btn btn-warning" data-decide="ajuste" data-piece-key="${esc(key)}">Pedir ajuste</button>
+                      <button type="button" class="btn btn-danger" data-decide="descartado" data-piece-key="${esc(key)}">Descartar</button>
+                      <span class="decision-actions-spacer"></span>
+                      ${
+                        canPublish
+                          ? `
+                        <button type="button" class="btn btn-secondary" data-publish="dry" data-piece-key="${esc(key)}">Simular Publicação (Dry-Run)</button>
+                        <button type="button" class="btn btn-primary" data-publish="real" data-piece-key="${esc(key)}">Publicar agora</button>
+                      `
+                          : ''
+                      }
+                    </div>
+                  `
+                      : canPublish
+                      ? `
+                    <div class="decision-actions">
+                      <button type="button" class="btn btn-secondary" data-publish="dry" data-piece-key="${esc(key)}">Simular Publicação (Dry-Run)</button>
+                      <button type="button" class="btn btn-primary" data-publish="real" data-piece-key="${esc(key)}">Publicar agora</button>
+                    </div>
+                  `
+                      : `<div class="doc-save-status">Peça em estado final (${esc(stateLabel)}).</div>`
+                  }
+
+                  ${
+                    dryPlan
+                      ? `
+                    <div class="dryrun-box">
+                      <strong>Plano Dry-Run (${esc(dryPlan.plan?.tipo || p.formato)})</strong> — ${dryPlan.arquivosValidados} arquivo(s) validado(s).
+                      ${dryPlan.prontoParaProducaoReal ? 'Meta pronta para publicação real.' : `Pendências para produção real: ${esc((dryPlan.pendencias || []).join('; '))}`}
+                      <pre>${esc(JSON.stringify(dryPlan.plan, null, 2))}</pre>
+                    </div>
+                  `
+                      : ''
+                  }
+                </div>
+              </div>
+            </div>
+          </article>
+        `
+      })
+      .join('')
+
+    bindPieceEvents(container, pecas)
+  }
+
+  function bindPieceEvents(container, pecas) {
+    const byKey = new Map(pecas.map((p) => [pieceKey(p), p]))
+
+    // Media image error fallback
+    container.querySelectorAll('.piece-media-img').forEach((img) => {
+      img.addEventListener('error', () => {
+        const box = img.parentElement
+        if (box) {
+          box.innerHTML = '<div class="media-fallback">Mídia indisponível ou alterada. Atualize o lote para recarregar.</div>'
+        }
+      })
+    })
+
+    // Carousel prev / next / thumbnails / keyboard
+    container.querySelectorAll('[data-slide-step]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.pieceKey
+        const p = byKey.get(key)
+        if (!p || !p.slides?.length) return
+        const current = state.carouselSlide.get(key) || 0
+        const next = (current + Number(btn.dataset.slideStep) + p.slides.length) % p.slides.length
+        state.carouselSlide.set(key, next)
+        renderPieces()
+      })
+    })
+
+    container.querySelectorAll('[data-slide-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.pieceKey
+        state.carouselSlide.set(key, Number(btn.dataset.slideJump) || 0)
+        renderPieces()
+      })
+    })
+
+    container.querySelectorAll('[data-carousel-key]').forEach((stage) => {
+      stage.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return
+        const key = stage.dataset.carouselKey
+        const p = byKey.get(key)
+        if (!p || !p.slides?.length) return
+        ev.preventDefault()
+        const current = state.carouselSlide.get(key) || 0
+        const delta = ev.key === 'ArrowRight' ? 1 : -1
+        state.carouselSlide.set(key, (current + delta + p.slides.length) % p.slides.length)
+        renderPieces()
+      })
+    })
+
+    // Preserve note drafts
+    container.querySelectorAll('[data-note-key]').forEach((ta) => {
+      ta.addEventListener('input', () => {
+        state.pieceNotes.set(ta.dataset.noteKey, ta.value)
+        const err = container.querySelector(`[data-note-error="${CSS.escape(ta.dataset.noteKey)}"]`)
+        if (err) err.hidden = true
+      })
+    })
+
+    // Copy caption
+    container.querySelectorAll('[data-copy-caption]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const p = byKey.get(btn.dataset.copyCaption)
+        if (!p) return
+        try {
+          await navigator.clipboard.writeText(p.legenda || '')
+          btn.textContent = 'Copiada!'
+          showToast('Legenda copiada para a área de transferência.', 'success')
+          setTimeout(() => {
+            btn.textContent = 'Copiar legenda'
+          }, 1800)
+        } catch {
+          showToast('Não foi possível copiar automaticamente. Selecione o texto da legenda.', 'error')
+        }
+      })
+    })
+
+    // Decision buttons
+    container.querySelectorAll('[data-decide]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const key = btn.dataset.pieceKey
+        const p = byKey.get(key)
+        if (!p) return
+        const estado = btn.dataset.decide
+        const nota = (state.pieceNotes.get(key) || '').trim()
+
+        if (estado === 'ajuste' && !nota) {
+          const errEl = container.querySelector(`[data-note-error="${CSS.escape(key)}"]`)
+          if (errEl) {
+            errEl.textContent = 'Descreva o ajuste desejado antes de devolver a peça.'
+            errEl.hidden = false
+          }
+          const ta = container.querySelector(`[data-note-key="${CSS.escape(key)}"]`)
+          if (ta) ta.focus()
+          return
+        }
+
+        const runDecision = async () => {
+          setBusy(btn, true, 'Salvando...')
+          try {
+            await apiJson('/decidir', {
+              method: 'POST',
+              body: JSON.stringify({
+                token: state.token,
+                estado,
+                dia: p.dia,
+                id: p.id,
+                versao: p.versao,
+                nota,
+              }),
+            })
+            state.pieceNotes.delete(key)
+            showToast(`Peça ${p.id} marcada como "${PIECE_LABELS[estado] || estado}".`, 'success')
+            await refreshSnapshot()
+          } catch (err) {
+            showBanner(err.message, 'error')
+          } finally {
+            setBusy(btn, false)
+          }
+        }
+
+        if (estado === 'descartado') {
+          openConfirm({
+            title: `Descartar peça ${p.id}?`,
+            description: 'A peça será arquivada como descartada e não poderá ser publicada nesta versão.',
+            confirmLabel: 'Sim, descartar',
+            onConfirm: runDecision,
+          })
+          return
+        }
+
+        await runDecision()
+      })
+    })
+
+    // Publish / Dry-Run buttons
+    container.querySelectorAll('[data-publish]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const key = btn.dataset.pieceKey
+        const p = byKey.get(key)
+        if (!p) return
+        const isDry = btn.dataset.publish === 'dry'
+
+        const executePublish = async () => {
+          setBusy(btn, true, isDry ? 'Simulando...' : 'Publicando...')
+          try {
+            const res = await apiJson('/api/publicar', {
+              method: 'POST',
+              body: JSON.stringify({
+                token: state.token,
+                dia: p.dia,
+                id: p.id,
+                versao: p.versao,
+                dryRun: isDry,
+              }),
+            })
+            if (isDry) {
+              state.dryRunPlans.set(key, res.pub)
+              showToast(`Dry-run validado para peça ${p.id} (${p.formato}).`, 'success')
+              renderPieces()
+            } else {
+              showToast(`Peça ${p.id} publicada com sucesso!`, 'success')
+              await refreshSnapshot()
+            }
+          } catch (err) {
+            showBanner(err.message, 'error')
+          } finally {
+            setBusy(btn, false)
+          }
+        }
+
+        if (!isDry) {
+          const metaReady = Boolean(state.snapshot?.saude?.meta?.prontaParaPublicar)
+          openConfirm({
+            title: `Publicar peça ${p.id} (${p.formato}) agora?`,
+            description: metaReady
+              ? `Esta ação enviará a mídia e legenda para o Instagram (${p.conta || '@vinhedovirtual'}) via Meta Graph API imediatamente.`
+              : 'As credenciais da Meta Graph API ainda têm pendências. Ao confirmar, o painel tentará publicar e exibirá exatamente o que falta caso seja bloqueado.',
+            confirmLabel: 'Publicar agora',
+            onConfirm: executePublish,
+          })
+          return
+        }
+
+        await executePublish()
+      })
+    })
+  }
+
+  // ---------------- Agent Inspector Drawer ----------------
+  async function openInspector(stationId) {
+    if (!stationId) return
+    state.activeStationId = stationId
+    state.docSaveNotice = ''
+    state.drawerError = ''
+    state.drawerLoading = true
+    const drawer = document.getElementById('inspector-drawer')
+    const backdrop = document.getElementById('drawer-backdrop')
+    if (drawer) drawer.hidden = false
+    if (backdrop) backdrop.hidden = false
+    renderStudioAndConveyor()
+    renderDrawer()
+
+    try {
+      const data = await apiJson(`/api/agentes/${encodeURIComponent(stationId)}`)
+      state.drawerData = data
+      state.drawerLoading = false
+      if (data?.docs) {
+        for (const docType of ['prompt', 'skill', 'aprendizados']) {
+          const dKey = `${stationId}:${docType}`
+          if (!state.docDirty.get(dKey)) {
+            state.docDrafts.set(dKey, data.docs[docType] || '')
+          }
+        }
+      }
+      renderDrawer()
+    } catch (err) {
+      state.drawerLoading = false
+      state.drawerError = err.message || 'Erro ao carregar estação.'
+      renderDrawer()
+    }
+  }
+
+  function closeInspector() {
+    state.activeStationId = null
+    const drawer = document.getElementById('inspector-drawer')
+    const backdrop = document.getElementById('drawer-backdrop')
+    if (drawer) drawer.hidden = true
+    if (backdrop) backdrop.hidden = true
+    renderStudioAndConveyor()
+  }
+
+  function renderDrawerHeader() {
+    const live = (state.snapshot?.estacoes || []).find((s) => s.id === state.activeStationId) || state.drawerData?.estacao
+    if (!live) return
+    const numEl = document.getElementById('drawer-station-num')
+    const roleEl = document.getElementById('drawer-station-role')
+    const statusEl = document.getElementById('drawer-station-status')
+    const titleEl = document.getElementById('drawer-title')
+    const taskEl = document.getElementById('drawer-task')
+    const triggerBtn = document.getElementById('btn-trigger-station')
+
+    if (numEl) numEl.textContent = live.numero || '00'
+    if (roleEl) roleEl.textContent = live.papel || ''
+    if (titleEl) titleEl.textContent = live.titulo || live.nome || ''
+    if (taskEl) taskEl.textContent = `${live.tarefa || live.descricao || ''} (${live.progresso || 0}%)`
+    if (statusEl) {
+      statusEl.textContent = STATUS_LABELS[live.status] || live.status
+      statusEl.className = 'status-pill'
+      if (['trabalhando', 'revisando', 'publicando'].includes(live.status)) statusEl.classList.add('is-green')
+      else if (live.status === 'erro') statusEl.classList.add('is-crimson')
+      else if (live.status === 'aguardando') statusEl.classList.add('is-amber')
+    }
+    if (triggerBtn && !triggerBtn.classList.contains('is-busy')) {
+      const pausada = state.snapshot?.config?.pausada === 'true'
+      triggerBtn.disabled = pausada
+      triggerBtn.title = pausada ? 'Retome a fábrica antes de acionar esta estação' : ''
+    }
+  }
+
+  function renderDrawer() {
+    if (!state.activeStationId) return
+    renderDrawerHeader()
+
+    document.querySelectorAll('.drawer-tab').forEach((tab) => {
+      const active = tab.dataset.tab === state.drawerTab
+      tab.classList.toggle('is-active', active)
+      tab.setAttribute('aria-selected', active ? 'true' : 'false')
+    })
+
+    const body = document.getElementById('drawer-body')
+    if (!body) return
+
+    if (state.drawerLoading) {
+      body.innerHTML = '<div class="empty-state-card"><p class="empty-state-desc">Carregando detalhes e arquivos da estação...</p></div>'
+      return
+    }
+
+    if (state.drawerError) {
+      body.innerHTML = `
+        <div class="empty-state-card">
+          <h3 class="empty-state-title">Não foi possível carregar a estação</h3>
+          <p class="empty-state-desc">${esc(state.drawerError)}</p>
+          <button type="button" id="btn-retry-drawer" class="btn btn-primary">Tentar novamente</button>
+        </div>
+      `
+      const retry = document.getElementById('btn-retry-drawer')
+      if (retry) retry.addEventListener('click', () => openInspector(state.activeStationId))
+      return
+    }
+
+    if (state.drawerTab === 'logs') {
+      const stationLogs = state.drawerData?.logs || []
+      const globalLogs = state.snapshot?.logs || []
+      const renderList = (items, emptyMsg) =>
+        items.length
+          ? `<ul class="log-list">${items
+              .map(
+                (l) => `
+              <li class="log-entry ${l.nivel === 'erro' ? 'is-erro' : ''}">
+                <div class="log-entry-meta">
+                  <span>${esc(formatTimeShort(l.criadoEm))}</span>
+                  <span>${esc(l.estacao)}</span>
+                  ${l.dia ? `<span>${esc(l.dia)}${l.pecaId ? ' · ' + esc(l.pecaId) : ''}</span>` : ''}
+                  <span>${esc(l.nivel || 'info')}</span>
+                </div>
+                <div>${esc(l.mensagem)}</div>
+              </li>`
+              )
+              .join('')}</ul>`
+          : `<p class="doc-save-status">${esc(emptyMsg)}</p>`
+
+      body.innerHTML = `
+        <div>
+          <div class="log-section-title">Logs desta estação</div>
+          ${renderList(stationLogs, 'Nenhuma execução registrada para esta estação ainda.')}
+        </div>
+        <div>
+          <div class="log-section-title">Linha do tempo global da fábrica</div>
+          ${renderList(globalLogs, 'Nenhum evento global registrado ainda.')}
+        </div>
+      `
+      return
+    }
+
+    // Editor tabs: prompt | skill | aprendizados
+    const docType = state.drawerTab
+    const docLabels = {
+      prompt: { file: 'PROMPT.md', btn: 'Salvar Prompt' },
+      skill: { file: 'SKILL.md', btn: 'Salvar Skill' },
+      aprendizados: { file: 'APRENDIZADOS.md', btn: 'Salvar Aprendizados' },
+    }
+    const meta = docLabels[docType] || docLabels.prompt
+    const dKey = `${state.activeStationId}:${docType}`
+    const content = state.docDrafts.has(dKey) ? state.docDrafts.get(dKey) : state.drawerData?.docs?.[docType] || ''
+    const isDirty = Boolean(state.docDirty.get(dKey))
+
+    body.innerHTML = `
+      <div class="doc-editor-wrap">
+        <div class="doc-editor-footer">
+          <span class="caption-label">agentes/${esc(state.activeStationId)}/${esc(meta.file)}</span>
+          <span class="doc-save-status">${isDirty ? 'Alterações não salvas' : esc(state.docSaveNotice || 'Sincronizado com o disco')}</span>
+        </div>
+        <textarea id="drawer-doc-textarea" class="doc-editor-textarea" aria-label="Editor de ${esc(meta.file)}">${esc(content)}</textarea>
+        <div class="doc-editor-footer">
+          <span class="doc-save-status">${content.length} / 60.000 caracteres</span>
+          <button type="button" id="btn-save-doc" class="btn btn-primary">${esc(meta.btn)}</button>
+        </div>
+      </div>
+    `
+
+    const ta = document.getElementById('drawer-doc-textarea')
+    if (ta) {
+      ta.addEventListener('input', () => {
+        state.docDrafts.set(dKey, ta.value)
+        state.docDirty.set(dKey, true)
+        state.docSaveNotice = ''
+      })
+    }
+
+    const saveBtn = document.getElementById('btn-save-doc')
+    if (saveBtn) {
+      saveBtn.addEventListener('click', async () => {
+        const text = state.docDrafts.get(dKey) ?? ''
+        setBusy(saveBtn, true, 'Salvando...')
+        try {
+          const res = await apiJson(`/api/agentes/${encodeURIComponent(state.activeStationId)}`, {
+            method: 'POST',
+            body: JSON.stringify({
+              token: state.token,
+              docType,
+              conteudo: text,
+            }),
+          })
+          state.docDirty.set(dKey, false)
+          if (state.drawerData?.docs) state.drawerData.docs[docType] = text
+          state.docSaveNotice = `Salvo (${res.saved?.bytes ?? text.length} bytes)`
+          showToast(`${meta.file} atualizado com sucesso.`, 'success')
+          renderDrawer()
+        } catch (err) {
+          showBanner(err.message, 'error')
+        } finally {
+          setBusy(saveBtn, false)
+        }
+      })
+    }
+  }
+
+  // ---------------- Data & SSE Sync ----------------
+  async function refreshCatalog() {
+    try {
+      const dia = state.snapshot?.lote?.diaAtual || ''
+      const q = dia ? `?dia=${encodeURIComponent(dia)}` : ''
+      const cat = await apiJson(`/api/catalogo${q}`)
+      state.catalog = cat
+      renderTopbar()
+      renderWeeklyStrip()
+    } catch {
+      renderTopbar()
+    }
+  }
+
+  function syncWeekDayFromSnapshot(snap, force = false) {
+    if (!force && state.weekDayManuallySelected) return
+    const nextDay = snap?.gradeLote?.diaSemana ?? snap?.gradeHoje?.diaSemana
+    if (typeof nextDay === 'number') {
+      state.selectedWeekDay = nextDay
+    }
+  }
+
+  async function refreshSnapshot() {
+    const lote = state.snapshot?.lote || {}
+    const prevLotDay = lote.diaAtual || null
+    const params = new URLSearchParams()
+    if (lote.diaAtual) params.set('dia', lote.diaAtual)
+    if (lote.historico) params.set('historico', '1')
+    const data = await apiJson(`/api/estado?${params.toString()}`)
+    if (data.token) state.token = data.token
+    state.snapshot = data
+    const lotChanged = (data?.lote?.diaAtual || null) !== prevLotDay
+    syncWeekDayFromSnapshot(data, lotChanged && !state.weekDayManuallySelected)
+    renderAll()
+  }
+
+  async function switchView(selectedDay, history) {
+    const params = new URLSearchParams()
+    if (selectedDay) params.set('dia', selectedDay)
+    if (history) params.set('historico', '1')
+    const qs = params.toString()
+    try {
+      window.history.replaceState(null, '', qs ? `/?${qs}` : '/')
+    } catch {}
+    try {
+      const data = await apiJson(`/api/estado${qs ? `?${qs}` : ''}`)
+      if (data.token) state.token = data.token
+      state.snapshot = data
+      state.weekDayManuallySelected = false
+      syncWeekDayFromSnapshot(data, true)
+      renderAll()
+      connectSse()
+      refreshCatalog()
+    } catch (err) {
+      showBanner(err.message, 'error')
+    }
+  }
+
+  function scheduleRefresh() {
+    if (state.refreshTimer) clearTimeout(state.refreshTimer)
+    state.refreshTimer = setTimeout(() => {
+      refreshSnapshot().catch(() => {})
+    }, 280)
+  }
+
+  function connectSse() {
+    if (state.eventSource) {
+      state.eventSource.close()
+      state.eventSource = null
+    }
+    if (state.reconnectTimer) {
+      clearTimeout(state.reconnectTimer)
+      state.reconnectTimer = null
+    }
+    if (navigator.onLine === false) {
+      state.sseStatus = 'offline'
+      renderTopbar()
+      return
+    }
+
+    const lote = state.snapshot?.lote || {}
+    const params = new URLSearchParams()
+    if (lote.diaAtual) params.set('dia', lote.diaAtual)
+    if (lote.historico) params.set('historico', '1')
+    const es = new EventSource(`/api/eventos?${params.toString()}`)
+    state.eventSource = es
+
+    es.onopen = () => {
+      state.sseStatus = 'live'
+      renderTopbar()
+    }
+
+    es.onmessage = (ev) => {
+      state.sseStatus = 'live'
+      let msg = null
+      try {
+        msg = JSON.parse(ev.data)
+      } catch {
+        return
+      }
+      if (!msg || !msg.tipo) return
+
+      if (msg.tipo === 'init' && msg.snapshot) {
+        state.snapshot = msg.snapshot
+        syncWeekDayFromSnapshot(msg.snapshot)
+        renderAll()
+        return
+      }
+
+      if (msg.tipo === 'estacao') {
+        const list = state.snapshot?.estacoes || []
+        const idx = list.findIndex((s) => s.id === msg.estacao)
+        if (idx >= 0) {
+          list[idx] = { ...list[idx], ...msg }
+        }
+        const newLog = {
+          id: Date.now(),
+          estacao: msg.estacao,
+          nivel: msg.status === 'erro' ? 'erro' : 'info',
+          mensagem: msg.tarefa || msg.status,
+          dia: msg.diaAtual || null,
+          pecaId: msg.pecaAtual || null,
+          criadoEm: msg.atualizadoEm || new Date().toISOString(),
+        }
+        state.snapshot.logs = [newLog, ...(state.snapshot.logs || [])].slice(0, 45)
+        if (state.activeStationId === msg.estacao && state.drawerData) {
+          state.drawerData.estacao = { ...state.drawerData.estacao, ...msg }
+          state.drawerData.logs = [newLog, ...(state.drawerData.logs || [])].slice(0, 40)
+          if (state.drawerTab === 'logs') renderDrawer()
+          else renderDrawerHeader()
+        }
+        renderStudioAndConveyor()
+        return
+      }
+
+      if (msg.tipo === 'config' && msg.config) {
+        state.snapshot.config = msg.config
+        renderTopbar()
+        if (state.activeStationId) renderDrawerHeader()
+        return
+      }
+
+      if (msg.tipo === 'lote' || msg.tipo === 'despacho' || msg.tipo === 'agente-doc') {
+        scheduleRefresh()
+      }
+    }
+
+    es.onerror = () => {
+      es.close()
+      state.eventSource = null
+      state.sseStatus = navigator.onLine === false ? 'offline' : 'reconnecting'
+      renderTopbar()
+      if (navigator.onLine !== false) {
+        state.reconnectTimer = setTimeout(connectSse, 3000)
+      }
+    }
+  }
+
+  // ---------------- Global Actions ----------------
+  async function updateConfig(patch, triggerBtn) {
+    setBusy(triggerBtn, true, 'Atualizando...')
+    try {
+      const res = await apiJson('/api/config', {
+        method: 'POST',
+        body: JSON.stringify({ token: state.token, ...patch }),
+      })
+      state.snapshot.config = res.config
+      renderTopbar()
+      if (state.activeStationId) renderDrawerHeader()
+      showToast('Configuração da fábrica atualizada.', 'success')
+    } catch (err) {
+      showBanner(err.message, 'error')
+    } finally {
+      setBusy(triggerBtn, false)
+    }
+  }
+
+  async function triggerProduceLot(btn) {
+    setBusy(btn, true, 'Disparando...')
+    try {
+      const res = await apiJson('/api/executar', {
+        method: 'POST',
+        body: JSON.stringify({
+          token: state.token,
+          acao: 'produzir-lote',
+          dia: state.snapshot?.lote?.diaAtual || undefined,
+        }),
+      })
+      showToast(`Produção disparada (modelo ${res.dispatch?.model || 'flash'}). Acompanhe no estúdio acima.`, 'success')
+    } catch (err) {
+      showBanner(err.message, 'error')
+    } finally {
+      setBusy(btn, false)
+    }
+  }
+
+  async function triggerStation(btn) {
+    if (!state.activeStationId) return
+    setBusy(btn, true, 'Acionando...')
+    try {
+      const res = await apiJson('/api/executar', {
+        method: 'POST',
+        body: JSON.stringify({
+          token: state.token,
+          acao: 'testar-estacao',
+          estacao: state.activeStationId,
+          dia: state.snapshot?.lote?.diaAtual || undefined,
+        }),
+      })
+      showToast(`Estação ${state.activeStationId} acionada (${res.dispatch?.model || 'flash'}).`, 'success')
+    } catch (err) {
+      showBanner(err.message, 'error')
+    } finally {
+      setBusy(btn, false)
+    }
+  }
+
+  function renderAll() {
+    renderTopbar()
+    renderStudioAndConveyor()
+    renderWeeklyStrip()
+    renderPieces()
+    if (state.activeStationId) renderDrawerHeader()
+  }
+
+  function bindGlobalEvents() {
+    const btnHomolog = document.getElementById('btn-mode-homologacao')
+    const btnAuto = document.getElementById('btn-mode-autopilot')
+    if (btnHomolog) {
+      btnHomolog.addEventListener('click', () => {
+        if (state.snapshot?.config?.modo_operacao === 'homologacao') return
+        updateConfig({ modo_operacao: 'homologacao' }, btnHomolog)
+      })
+    }
+    if (btnAuto) {
+      btnAuto.addEventListener('click', () => {
+        if (state.snapshot?.config?.modo_operacao === 'autopilot') return
+        openConfirm({
+          title: 'Ativar Piloto Automático 100%?',
+          description:
+            'Neste modo, peças aprovadas pelo QA autônomo seguem o fluxo automático sem exigir sua aprovação manual prévia. Você pode voltar para Homologação a qualquer momento.',
+          confirmLabel: 'Ativar Piloto Automático',
+          onConfirm: () => updateConfig({ modo_operacao: 'autopilot' }, btnAuto),
+        })
+      })
+    }
+
+    const btnPause = document.getElementById('btn-pause-toggle')
+    if (btnPause) {
+      btnPause.addEventListener('click', () => {
+        const pausedNow = state.snapshot?.config?.pausada === 'true'
+        updateConfig({ pausada: pausedNow ? 'false' : 'true' }, btnPause)
+      })
+    }
+
+    const btnProduce = document.getElementById('btn-produce-lot')
+    if (btnProduce) {
+      btnProduce.addEventListener('click', () => triggerProduceLot(btnProduce))
+    }
+
+    const toggleHealth = () => {
+      state.healthOpen = !state.healthOpen
+      renderTopbar()
+    }
+    const btnSupa = document.getElementById('btn-health-supabase')
+    const btnMeta = document.getElementById('btn-health-meta')
+    if (btnSupa) btnSupa.addEventListener('click', toggleHealth)
+    if (btnMeta) btnMeta.addEventListener('click', toggleHealth)
+
+    const tabDesk = document.getElementById('tab-approval-desk')
+    const tabHist = document.getElementById('tab-lot-history')
+    if (tabDesk) tabDesk.addEventListener('click', () => switchView(null, false))
+    if (tabHist) tabHist.addEventListener('click', () => switchView(null, true))
+
+    const daySelect = document.getElementById('day-select')
+    if (daySelect) {
+      daySelect.addEventListener('change', () => {
+        if (!daySelect.value) return
+        switchView(daySelect.value, Boolean(state.snapshot?.lote?.historico))
+      })
+    }
+
+    // Drawer events
+    const btnCloseDrawer = document.getElementById('btn-close-drawer')
+    const drawerBackdrop = document.getElementById('drawer-backdrop')
+    const btnTriggerStation = document.getElementById('btn-trigger-station')
+    if (btnCloseDrawer) btnCloseDrawer.addEventListener('click', closeInspector)
+    if (drawerBackdrop) drawerBackdrop.addEventListener('click', closeInspector)
+    if (btnTriggerStation) btnTriggerStation.addEventListener('click', () => triggerStation(btnTriggerStation))
+
+    document.querySelectorAll('.drawer-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        state.drawerTab = tab.dataset.tab || 'logs'
+        renderDrawer()
+      })
+    })
+
+    // Confirm modal events
+    const btnCancel = document.getElementById('btn-confirm-cancel')
+    const btnOk = document.getElementById('btn-confirm-ok')
+    const confirmBackdrop = document.getElementById('confirm-backdrop')
+    if (btnCancel) btnCancel.addEventListener('click', closeConfirm)
+    if (confirmBackdrop) {
+      confirmBackdrop.addEventListener('click', (ev) => {
+        if (ev.target === confirmBackdrop) closeConfirm()
+      })
+    }
+    if (btnOk) {
+      btnOk.addEventListener('click', async () => {
+        const fn = state.confirmAction
+        closeConfirm()
+        if (typeof fn === 'function') await fn()
+      })
+    }
+
+    // Keyboard Escape closes modal or drawer
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return
+      const modal = document.getElementById('confirm-backdrop')
+      if (modal && !modal.hidden) {
+        closeConfirm()
+        return
+      }
+      if (state.activeStationId) closeInspector()
+    })
+
+    window.addEventListener('online', () => {
+      state.sseStatus = 'connecting'
+      renderTopbar()
+      connectSse()
+    })
+    window.addEventListener('offline', () => {
+      state.sseStatus = 'offline'
+      renderTopbar()
+    })
+  }
+
+  // ---------------- Boot ----------------
+  bindGlobalEvents()
+  renderAll()
+  connectSse()
+  refreshCatalog()
+
+  if (boot.notice) {
+    showToast(boot.notice, 'success')
+    try {
+      const u = new URL(window.location.href)
+      if (u.searchParams.has('ok')) {
+        u.searchParams.delete('ok')
+        window.history.replaceState(null, '', u.pathname + (u.search ? u.search : ''))
+      }
+    } catch {}
+  }
+})()

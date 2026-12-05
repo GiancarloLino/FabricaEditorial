@@ -1,0 +1,518 @@
+{
+  "atualizadoEm": "2026-12-05T00:45:56.373Z",
+  "vinhos": [
+    {
+      "id": "b4f7ad3a-8815-4bb1-ae85-e0043710a022",
+      "nome": "4000 GRAN RESERVA MALBEC",
+      "estoque": 1,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 119.9
+    },
+    {
+      "id": "359452eb-610e-430e-9828-90086a779d7b",
+      "nome": "Accademia Moscato",
+      "estoque": 54,
+      "ativo": true,
+      "tipo_vinho": "Espumante",
+      "uva": "Moscato Giallo",
+      "preco_unidade": 117.9
+    },
+    {
+      "id": "e990987e-3c0b-49e0-8b94-80c2d14fcf73",
+      "nome": "ALAMOS CABERNET SAUVIGNON",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 78
+    },
+    {
+      "id": "2261ff08-b8d1-46b1-92a2-de67bab5afe1",
+      "nome": "ALAMOS CHARDONNAY",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 78
+    },
+    {
+      "id": "8871ab51-ff16-4379-83c0-9bdd6d94a387",
+      "nome": "ALAMOS MALBEC",
+      "estoque": 8,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 78
+    },
+    {
+      "id": "222f73bc-8c8f-4f34-9576-3c2e449ed09a",
+      "nome": "ALMA NEGRA",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 159.9
+    },
+    {
+      "id": "246a49e8-4041-43d1-ae96-e1e4c614fb78",
+      "nome": "ALMA NEGRA BRANCO",
+      "estoque": 4,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 179.9
+    },
+    {
+      "id": "6a3f3b52-d5f3-42c9-b98f-c27b20ec1e9d",
+      "nome": "ANGELICA ZAPATA CABERNET FRANC",
+      "estoque": 8,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 179.9
+    },
+    {
+      "id": "61e47780-3c9c-4040-a2c3-905596cec391",
+      "nome": "Angelica Zapata Cabernet Sauvignon",
+      "estoque": 7,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 179.9
+    },
+    {
+      "id": "ab72f996-43e5-4161-a84f-10dcdf2f681d",
+      "nome": "ANGELICA ZAPATA MALBEC",
+      "estoque": 4,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 179.9
+    },
+    {
+      "id": "b6602317-2ad5-4671-8ec9-e703f4f286fb",
+      "nome": "ANGELICA ZAPATA MERLOT",
+      "estoque": 7,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 179.9
+    },
+    {
+      "id": "c566f545-ea23-45ea-a4dd-9fb11170aaa3",
+      "nome": "Arrogante Malbec",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 139.9
+    },
+    {
+      "id": "8375a0f0-c5b9-4577-872b-29ee2d452e25",
+      "nome": "COCODRILO",
+      "estoque": 1,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 270
+    },
+    {
+      "id": "bbb73902-4861-4ae3-be75-b834a0e85d5d",
+      "nome": "CORDERO BONARDA",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 50
+    },
+    {
+      "id": "97effc23-7d3b-4ecf-88f3-bd7c9f8c5d5a",
+      "nome": "CORDERO CABERNET",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 50
+    },
+    {
+      "id": "567060e4-c181-46ed-83c6-fd7ab204cfad",
+      "nome": "CORDERO MALBEC",
+      "estoque": 41,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 50
+    },
+    {
+      "id": "b97a8754-8e94-4303-855b-03c793eff2a7",
+      "nome": "CORDERO SYRAH",
+      "estoque": 2,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 50
+    },
+    {
+      "id": "de71ca83-acf8-4a05-887d-bbca437e6b6c",
+      "nome": "Cu4tro Monos Locos",
+      "estoque": 1,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 60
+    },
+    {
+      "id": "63119373-e9ea-4248-937d-8b28dee698f9",
+      "nome": "Doña Paula Chardonnay",
+      "estoque": 2,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 110
+    },
+    {
+      "id": "33af6f92-b542-4639-8f0f-d27d0878f5bb",
+      "nome": "DV CATENA CABERNET CABERNET",
+      "estoque": 8,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 139.9
+    },
+    {
+      "id": "d9d3cd88-78ca-4a25-8afb-6e329711add7",
+      "nome": "DV CATENA CABERNET MALBEC",
+      "estoque": 22,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 110
+    },
+    {
+      "id": "35de365d-33e7-48f6-adae-3f203c83f7a8",
+      "nome": "DV CATENA CHARDONNAY",
+      "estoque": 4,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 139.9
+    },
+    {
+      "id": "6d68bec5-7487-4e75-8c62-a60b0ad5d980",
+      "nome": "DV CATENA MALBEC MALBEC",
+      "estoque": 28,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 139.9
+    },
+    {
+      "id": "fd5ff590-0634-49e5-b005-85a507b2a6a5",
+      "nome": "DV CATENA PINOT NOIR",
+      "estoque": 5,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 139.9
+    },
+    {
+      "id": "9ff8de66-be32-4347-b081-26c66721a874",
+      "nome": "DV CATENA SYRAH SYRAH",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 139.9
+    },
+    {
+      "id": "d6be01d5-8430-4db7-9e93-b3afd69506d5",
+      "nome": "EL ENEMIGO CHARDONNAY",
+      "estoque": 1,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 179.9
+    },
+    {
+      "id": "a114db09-e4ff-46d0-82f1-9689fc8b73ce",
+      "nome": "ESCORIHUELA MALBEC",
+      "estoque": 9,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 79.9
+    },
+    {
+      "id": "64b7ca0b-2301-4a38-9814-75618de37d4d",
+      "nome": "ESCORIHUELA MALBEC GRAN RESERVA",
+      "estoque": 2,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 159.9
+    },
+    {
+      "id": "d5abfdac-e150-4a55-8375-4cd7d4e3e7bf",
+      "nome": "Fausto",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 159.9
+    },
+    {
+      "id": "353514d4-aa9d-40d3-b52f-db56a28c8884",
+      "nome": "FELINO MALBEC",
+      "estoque": 4,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 139.9
+    },
+    {
+      "id": "cd669e46-924b-4c1a-9585-25aaeffade98",
+      "nome": "Ferus Malbec",
+      "estoque": 5,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 159.9
+    },
+    {
+      "id": "02bee8b1-a57c-4dc7-b341-86df6dc7d675",
+      "nome": "Kalós Cru",
+      "estoque": 1,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 169.9
+    },
+    {
+      "id": "628c9638-a491-4eac-b3ab-4d597465adde",
+      "nome": "LA FLOR CHARDONNAY",
+      "estoque": 1,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 95.9
+    },
+    {
+      "id": "f91ed3fb-803e-428f-8075-13edf6e965c0",
+      "nome": "LA FLOR MALBEC",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 95.9
+    },
+    {
+      "id": "5fac2fa7-8f47-49e5-ad97-7d7a65e86a01",
+      "nome": "LA LINDA MALBEC",
+      "estoque": 1,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 69.9
+    },
+    {
+      "id": "e0abd099-3c8d-44ed-9882-ea5053688224",
+      "nome": "LA LINDA ROSÉ",
+      "estoque": 5,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 69.9
+    },
+    {
+      "id": "733d3ef8-9416-403b-a7ad-87a5fe173e15",
+      "nome": "LOS INTOCABLES CHARDONNAY",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 89.9
+    },
+    {
+      "id": "eb6a27e3-57da-4f20-abb8-2e3cd49880db",
+      "nome": "LOS INTOCABLES MALBEC",
+      "estoque": 2,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 89.9
+    },
+    {
+      "id": "4f5ce6d3-6bcc-4d6b-9e79-286cb0ba5dab",
+      "nome": "LUIGI BOSCA CHARDONNAY",
+      "estoque": 4,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 110
+    },
+    {
+      "id": "91ad1017-1dc0-4ed2-a124-5766407074f7",
+      "nome": "LUIGI BOSCA MALBEC",
+      "estoque": 9,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 110
+    },
+    {
+      "id": "b82ce7bd-54a9-49b5-9747-fe544f6a3f30",
+      "nome": "Malbec Argentino",
+      "estoque": 1,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 375
+    },
+    {
+      "id": "61f2aa29-b4c3-4077-9457-ba48fa319b79",
+      "nome": "MOSQUITA MUERTA",
+      "estoque": 11,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 139.9
+    },
+    {
+      "id": "4ae00db3-ee2f-4672-84e3-88e4ca70daad",
+      "nome": "NICASIA BLANC DE BLANCS",
+      "estoque": 5,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 79.9
+    },
+    {
+      "id": "2e406c75-59e2-4aa1-a18d-e2905f2bf600",
+      "nome": "NICASIA MALBEC",
+      "estoque": 12,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 79.9
+    },
+    {
+      "id": "37083a45-5b98-4208-9fe1-1abee788b6a8",
+      "nome": "PEQUEÑAS PRODUCCIONES",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 189.9
+    },
+    {
+      "id": "4f9d5f74-cdda-4cbf-b3e8-99e3469105bc",
+      "nome": "PERRO CALLEJERO",
+      "estoque": 7,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 69.9
+    },
+    {
+      "id": "0723c6cd-bcd9-4b67-acf2-0e60881332a3",
+      "nome": "PISPI",
+      "estoque": 6,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 79.9
+    },
+    {
+      "id": "5e074021-28e3-4c95-899a-e414c2b9b5f2",
+      "nome": "Privado Reserva Jorge Rubio",
+      "estoque": 7,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 89.9
+    },
+    {
+      "id": "5d626fba-687b-4abf-8b5c-c89c3fe92636",
+      "nome": "PULENTA ESTATE I",
+      "estoque": 1,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 179.9
+    },
+    {
+      "id": "1b2dbef5-7b0d-44ea-9c30-19d4af82cb41",
+      "nome": "Punto Final",
+      "estoque": 4,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 99.9
+    },
+    {
+      "id": "44b4a11f-e669-4b5d-957f-02cb2e2e7a08",
+      "nome": "RUTINI CABERNET MALBEC",
+      "estoque": 3,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 139.9
+    },
+    {
+      "id": "209fe761-f759-4b43-b86e-7120e8604b8b",
+      "nome": "SAINT FELICIEN CHARDONNAY",
+      "estoque": 1,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 79.9
+    },
+    {
+      "id": "fadfd798-96ae-4fe7-a099-72ef8e3a3eaf",
+      "nome": "SAINT FELICIEN MALBEC",
+      "estoque": 12,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 79.9
+    },
+    {
+      "id": "ba04f0ff-a87e-473a-9e56-ed64036788c1",
+      "nome": "SAPO DE OTRO POZO",
+      "estoque": 12,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 95.8
+    },
+    {
+      "id": "c5355786-e0ff-4ef0-8c3f-65557d63012d",
+      "nome": "SUSANA BALBO MALBEC",
+      "estoque": 8,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 179.9
+    },
+    {
+      "id": "40b9c7d8-4fbf-44c1-aac5-aa3cf02435b0",
+      "nome": "teste",
+      "estoque": 14,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 1
+    },
+    {
+      "id": "82838707-865b-4939-b81c-ac3f83722e22",
+      "nome": "TRUMPETER MALBEC",
+      "estoque": 5,
+      "ativo": true,
+      "tipo_vinho": null,
+      "uva": null,
+      "preco_unidade": 89.9
+    }
+  ]
+}

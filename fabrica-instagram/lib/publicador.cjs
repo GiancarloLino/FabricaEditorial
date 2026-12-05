@@ -1,0 +1,285 @@
+const fs = require('node:fs')
+const path = require('node:path')
+const { DEFAULT_SUPABASE_URL } = require('./catalogo.cjs')
+
+function getIntegrationHealth() {
+  const supabaseUrl = (process.env.VINHEDO_SUPABASE_URL || DEFAULT_SUPABASE_URL).trim()
+  const supabaseAnon = Boolean(process.env.VINHEDO_SUPABASE_ANON_KEY)
+  const supabaseService = Boolean(process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY)
+  const bucket = (process.env.VINHEDO_SUPABASE_STORAGE_BUCKET || 'instagram-fabrica').trim()
+  const metaIgUserId = (process.env.META_IG_USER_ID || '').trim()
+  const metaToken = (process.env.META_ACCESS_TOKEN || '').trim()
+  const metaVersion = (process.env.META_GRAPH_VERSION || 'v26.0').trim()
+
+  const metaPronta = Boolean(metaIgUserId && metaToken)
+  const storagePronto = Boolean(supabaseUrl && supabaseService)
+
+  return {
+    adapter: 'meta-graph-api',
+    supabase: {
+      urlConfigurada: Boolean(supabaseUrl),
+      anonConfigurada: supabaseAnon,
+      serviceRoleConfigurada: supabaseService,
+      bucket,
+      storagePronto,
+    },
+    meta: {
+      igUserIdConfigurado: Boolean(metaIgUserId),
+      tokenConfigurado: Boolean(metaToken),
+      graphVersion: metaVersion,
+      prontaParaPublicar: metaPronta && storagePronto,
+    },
+    pendencias: [
+      ...(!supabaseService ? ['Preencher VINHEDO_SUPABASE_SERVICE_ROLE_KEY em fabrica-instagram/.env.local (Storage temporário para Meta)'] : []),
+      ...(!metaIgUserId ? ['Preencher META_IG_USER_ID (ID da conta Instagram Business @vinhedovirtual)'] : []),
+      ...(!metaToken ? ['Preencher META_ACCESS_TOKEN com permissão instagram_content_publish'] : []),
+    ],
+  }
+}
+
+async function uploadToSupabaseStorage(files, prefix) {
+  const url = (process.env.VINHEDO_SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '')
+  const serviceKey = process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY
+  const bucket = process.env.VINHEDO_SUPABASE_STORAGE_BUCKET || 'instagram-fabrica'
+  if (!serviceKey) {
+    throw new Error('VINHEDO_SUPABASE_SERVICE_ROLE_KEY não configurada para upload no Supabase Storage.')
+  }
+
+  const uploaded = []
+  for (const filePath of files) {
+    const ext = path.extname(filePath).toLowerCase()
+    const mime = ext === '.mp4' ? 'video/mp4' : ext === '.png' ? 'image/png' : 'image/jpeg'
+    const objectName = `${prefix}/${path.basename(filePath)}`
+    const body = fs.readFileSync(filePath)
+    const res = await fetch(`${url}/storage/v1/object/${bucket}/${objectName}`, {
+      method: 'POST',
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': mime,
+        'x-upsert': 'true',
+      },
+      body,
+    })
+    if (!res.ok) {
+      const msg = await res.text()
+      throw new Error(`Falha ao subir ${path.basename(filePath)} no Storage (${res.status}): ${msg}`)
+    }
+    uploaded.push({
+      objectName,
+      publicUrl: `${url}/storage/v1/object/public/${bucket}/${objectName}`,
+    })
+  }
+  return uploaded
+}
+
+async function cleanupSupabaseStorage(objectNames) {
+  const url = (process.env.VINHEDO_SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '')
+  const serviceKey = process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY
+  const bucket = process.env.VINHEDO_SUPABASE_STORAGE_BUCKET || 'instagram-fabrica'
+  if (!serviceKey || !objectNames?.length) return
+  try {
+    await fetch(`${url}/storage/v1/object/${bucket}`, {
+      method: 'DELETE',
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ prefixes: objectNames }),
+    })
+  } catch {}
+}
+
+async function graphPost(endpoint, params, token) {
+  const body = new URLSearchParams(params)
+  body.set('access_token', token)
+  const res = await fetch(endpoint, { method: 'POST', body })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || data.error) {
+    throw new Error(`Meta Graph API erro (${res.status}): ${data.error?.message || JSON.stringify(data)}`)
+  }
+  return data
+}
+
+async function graphGet(endpoint, token) {
+  const sep = endpoint.includes('?') ? '&' : '?'
+  const res = await fetch(`${endpoint}${sep}access_token=${encodeURIComponent(token)}`)
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || data.error) {
+    throw new Error(`Meta Graph API GET erro (${res.status}): ${data.error?.message || JSON.stringify(data)}`)
+  }
+  return data
+}
+
+async function waitContainerFinished(baseUrl, containerId, token, maxAttempts = 12) {
+  for (let i = 0; i < maxAttempts; i++) {
+    const info = await graphGet(`${baseUrl}/${containerId}?fields=status_code,status`, token)
+    if (info.status_code === 'FINISHED') return info
+    if (info.status_code === 'ERROR' || info.status_code === 'EXPIRED') {
+      throw new Error(`Container ${containerId} falhou na Meta: ${info.status_code} ${info.status || ''}`)
+    }
+    await new Promise((r) => setTimeout(r, 2000))
+  }
+  throw new Error(`Timeout aguardando processamento do container ${containerId} na Meta.`)
+}
+
+function validateReservationFiles(reserva) {
+  const files = reserva.midias?.length ? reserva.midias : reserva.midia ? [reserva.midia] : []
+  if (!files.length) throw new Error('Nenhum arquivo de mídia na reserva.')
+  for (const f of files) {
+    if (!fs.existsSync(f)) throw new Error('Arquivo reservado ausente: ' + f)
+    const buf = fs.readFileSync(f)
+    if (buf.length < 100) throw new Error('Arquivo de mídia inválido/vazio: ' + f)
+    if (/\.jpe?g$/i.test(f) && !(buf[0] === 0xff && buf[1] === 0xd8)) {
+      throw new Error('Arquivo JPEG inválido (magic bytes): ' + f)
+    }
+  }
+  if (reserva.formato === 'Carrossel' && (files.length < 2 || files.length > 10)) {
+    throw new Error('Carrossel no Instagram exige entre 2 e 10 slides.')
+  }
+  if (String(reserva.legenda || '').length > 2200) {
+    throw new Error('Legenda excede 2.200 caracteres do Instagram.')
+  }
+  return files
+}
+
+async function publicarNoInstagram(reserva, { dryRun = false } = {}) {
+  const files = validateReservationFiles(reserva)
+  const health = getIntegrationHealth()
+  const version = health.meta.graphVersion
+  const igUserId = (process.env.META_IG_USER_ID || 'IG_USER_ID_PENDENTE').trim()
+  const baseUrl = `https://graph.facebook.com/${version}`
+
+  const simulatedUrls = files.map(
+    (f) => `https://<supabase>.supabase.co/storage/v1/object/public/${health.supabase.bucket}/${reserva.versao}/${path.basename(f)}`
+  )
+
+  const plan =
+    reserva.formato === 'Carrossel'
+      ? {
+          tipo: 'CAROUSEL',
+          passos: [
+            ...simulatedUrls.map((url, idx) => ({
+              passo: `child_${idx + 1}`,
+              endpoint: `${baseUrl}/${igUserId}/media`,
+              payload: { image_url: url, is_carousel_item: 'true' },
+            })),
+            {
+              passo: 'parent_carousel',
+              endpoint: `${baseUrl}/${igUserId}/media`,
+              payload: { media_type: 'CAROUSEL', children: '<child_ids>', caption: reserva.legenda },
+            },
+            {
+              passo: 'publish',
+              endpoint: `${baseUrl}/${igUserId}/media_publish`,
+              payload: { creation_id: '<parent_id>' },
+            },
+          ],
+        }
+      : reserva.formato === 'Story'
+      ? {
+          tipo: 'STORIES',
+          passos: [
+            {
+              passo: 'story_container',
+              endpoint: `${baseUrl}/${igUserId}/media`,
+              payload: { media_type: 'STORIES', image_url: simulatedUrls[0] },
+            },
+            {
+              passo: 'publish',
+              endpoint: `${baseUrl}/${igUserId}/media_publish`,
+              payload: { creation_id: '<container_id>' },
+            },
+          ],
+        }
+      : {
+          tipo: 'IMAGE',
+          passos: [
+            {
+              passo: 'feed_container',
+              endpoint: `${baseUrl}/${igUserId}/media`,
+              payload: { image_url: simulatedUrls[0], caption: reserva.legenda },
+            },
+            {
+              passo: 'publish',
+              endpoint: `${baseUrl}/${igUserId}/media_publish`,
+              payload: { creation_id: '<container_id>' },
+            },
+          ],
+        }
+
+  if (dryRun) {
+    return {
+      dryRun: true,
+      ok: true,
+      adapter: health.adapter,
+      arquivosValidados: files.length,
+      prontoParaProducaoReal: health.meta.prontaParaPublicar,
+      pendencias: health.pendencias,
+      plan,
+    }
+  }
+
+  if (!health.meta.prontaParaPublicar) {
+    throw new Error('Credenciais pendentes para publicação real: ' + health.pendencias.join('; '))
+  }
+
+  const token = process.env.META_ACCESS_TOKEN.trim()
+  const uploaded = await uploadToSupabaseStorage(files, `lotes/${reserva.versao}`)
+
+  try {
+    let creationId = ''
+    if (reserva.formato === 'Carrossel') {
+      const childIds = []
+      for (const up of uploaded) {
+        const child = await graphPost(`${baseUrl}/${igUserId}/media`, { image_url: up.publicUrl, is_carousel_item: 'true' }, token)
+        await waitContainerFinished(baseUrl, child.id, token)
+        childIds.push(child.id)
+      }
+      const parent = await graphPost(
+        `${baseUrl}/${igUserId}/media`,
+        { media_type: 'CAROUSEL', children: childIds.join(','), caption: reserva.legenda },
+        token
+      )
+      await waitContainerFinished(baseUrl, parent.id, token)
+      creationId = parent.id
+    } else if (reserva.formato === 'Story') {
+      const container = await graphPost(
+        `${baseUrl}/${igUserId}/media`,
+        { media_type: 'STORIES', image_url: uploaded[0].publicUrl },
+        token
+      )
+      await waitContainerFinished(baseUrl, container.id, token)
+      creationId = container.id
+    } else {
+      const container = await graphPost(
+        `${baseUrl}/${igUserId}/media`,
+        { image_url: uploaded[0].publicUrl, caption: reserva.legenda },
+        token
+      )
+      await waitContainerFinished(baseUrl, container.id, token)
+      creationId = container.id
+    }
+
+    const published = await graphPost(`${baseUrl}/${igUserId}/media_publish`, { creation_id: creationId }, token)
+    const mediaInfo = await graphGet(`${baseUrl}/${published.id}?fields=id,permalink`, token).catch(() => ({ id: published.id }))
+
+    return {
+      dryRun: false,
+      ok: true,
+      adapter: health.adapter,
+      creationId,
+      publicacaoId: String(mediaInfo.id || published.id),
+      permalink: mediaInfo.permalink || '',
+    }
+  } finally {
+    await cleanupSupabaseStorage(uploaded.map((u) => u.objectName))
+  }
+}
+
+module.exports = {
+  getIntegrationHealth,
+  publicarNoInstagram,
+  validateReservationFiles,
+}

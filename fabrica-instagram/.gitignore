@@ -1,0 +1,9 @@
+.env.local
+.env
+data/
+tarefas/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+lotes/*/tmp/
+graphify-out/
