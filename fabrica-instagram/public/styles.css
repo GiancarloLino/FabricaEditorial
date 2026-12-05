@@ -470,9 +470,11 @@ input:focus-visible {
 }
 
 .health-close-row {
-  margin-top: 10px;
+  margin: 12px 0;
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* ---------------- Workspace Main ---------------- */

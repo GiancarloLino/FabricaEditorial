@@ -70,6 +70,8 @@
     carouselSlide: new Map(),
     dryRunPlans: new Map(),
     healthOpen: false,
+    healthTest: null,
+    healthTesting: false,
     sseStatus: navigator.onLine === false ? 'offline' : 'connecting',
     eventSource: null,
     reconnectTimer: null,
@@ -719,9 +721,42 @@
         </div>
       </div>
       <div class="health-close-row">
+        <button type="button" id="btn-test-connections" class="btn btn-primary btn-sm" ${state.healthTesting ? 'disabled' : ''}>${state.healthTesting ? 'Testando conexões...' : 'Testar conexão agora'}</button>
         <button type="button" id="btn-close-health" class="btn btn-secondary btn-sm">Fechar diagnóstico</button>
       </div>
+      ${
+        state.healthTest
+          ? `
+        <div class="qa-note-box ${state.healthTest.ok ? 'is-aprovado' : 'is-reprovado'}">
+          <strong>Teste em tempo real (${esc(formatTimeShort(state.healthTest.verificadoEm))}):</strong>
+          <div>• Supabase Storage: ${esc(state.healthTest.supabase?.mensagem || '')}</div>
+          <div>• Meta Graph API: ${esc(state.healthTest.meta?.mensagem || '')}</div>
+        </div>
+      `
+          : ''
+      }
     `
+    const testBtn = document.getElementById('btn-test-connections')
+    if (testBtn) {
+      testBtn.addEventListener('click', async () => {
+        state.healthTesting = true
+        renderHealthPanel()
+        try {
+          const result = await apiPost('/api/testar-conexoes', { token: state.token })
+          state.healthTest = result
+          if (result.saude) {
+            state.snapshot.saude = result.saude
+            renderTopbar()
+          }
+          showToast(result.ok ? 'Conexões Supabase e Meta validadas!' : 'Teste concluído com pendências — veja o diagnóstico.', result.ok ? 'success' : 'error')
+        } catch (err) {
+          showToast(err.message, 'error')
+        } finally {
+          state.healthTesting = false
+          renderHealthPanel()
+        }
+      })
+    }
     const closeBtn = document.getElementById('btn-close-health')
     if (closeBtn) {
       closeBtn.addEventListener('click', () => {
@@ -1172,6 +1207,12 @@
                   </div>
                   <p class="caption-text">${esc(p.legenda)}</p>
                 </div>
+
+                ${
+                  p.estado === 'aprovado' && !p.expirada
+                    ? `<div class="qa-note-box is-aprovado"><strong>Agendamento automático ativo:</strong> o servidor publicará em segundo plano em ${esc(p.dia.split('-').reverse().join('/'))} às ${esc(p.hora || '--:--')} (horário de Campo Grande).</div>`
+                    : ''
+                }
 
                 ${renderTrackingBlock(p)}
 

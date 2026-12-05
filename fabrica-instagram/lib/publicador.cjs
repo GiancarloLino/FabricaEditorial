@@ -278,8 +278,68 @@ async function publicarNoInstagram(reserva, { dryRun = false } = {}) {
   }
 }
 
+async function testarConexoes() {
+  const health = getIntegrationHealth()
+  const url = (process.env.VINHEDO_SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '')
+  const serviceKey = (process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY || '').trim()
+  const bucket = health.supabase.bucket
+  const version = health.meta.graphVersion
+  const igUserId = (process.env.META_IG_USER_ID || '').trim()
+  const metaToken = (process.env.META_ACCESS_TOKEN || '').trim()
+
+  const supabase = { ok: false, bucket, public: false, mensagem: '' }
+  if (!serviceKey) {
+    supabase.mensagem = 'VINHEDO_SUPABASE_SERVICE_ROLE_KEY ausente em fabrica-instagram/.env.local.'
+  } else {
+    try {
+      const res = await fetch(`${url}/storage/v1/bucket/${encodeURIComponent(bucket)}`, {
+        headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 404) {
+        supabase.mensagem = `Bucket "${bucket}" não encontrado no Supabase Storage. Crie-o como Public.`
+      } else if (!res.ok) {
+        supabase.mensagem = `Supabase Storage HTTP ${res.status}: ${data.message || data.error || 'erro ao consultar bucket'}`
+      } else if (!data.public) {
+        supabase.mensagem = `Bucket "${bucket}" existe, mas precisa estar marcado como Public para a Meta ler as imagens.`
+      } else {
+        supabase.ok = true
+        supabase.public = true
+        supabase.mensagem = `Bucket público "${bucket}" pronto para upload temporário.`
+      }
+    } catch (err) {
+      supabase.mensagem = `Falha de rede no Supabase Storage: ${err.message}`
+    }
+  }
+
+  const meta = { ok: false, id: igUserId || null, username: null, name: null, mensagem: '' }
+  if (!igUserId || !metaToken) {
+    meta.mensagem = 'META_IG_USER_ID ou META_ACCESS_TOKEN ausentes em fabrica-instagram/.env.local.'
+  } else {
+    try {
+      const info = await graphGet(`https://graph.facebook.com/${version}/${encodeURIComponent(igUserId)}?fields=id,username,name`, metaToken)
+      meta.ok = true
+      meta.id = info.id || igUserId
+      meta.username = info.username || ''
+      meta.name = info.name || ''
+      meta.mensagem = meta.username ? `Conectado à conta @${meta.username} (ID ${meta.id}).` : `Conectado ao ID ${meta.id}.`
+    } catch (err) {
+      meta.mensagem = err.message
+    }
+  }
+
+  return {
+    ok: supabase.ok && meta.ok,
+    verificadoEm: new Date().toISOString(),
+    supabase,
+    meta,
+    saude: health,
+  }
+}
+
 module.exports = {
   getIntegrationHealth,
   publicarNoInstagram,
+  testarConexoes,
   validateReservationFiles,
 }

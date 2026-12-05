@@ -19,7 +19,8 @@ const {
 } = require('../lib/agentes.cjs')
 const { getItem, changeState, recordQa, listItems } = require('../lib/lotes.cjs')
 const { renderBatch } = require('../lib/compositor.cjs')
-const { publicarNoInstagram } = require('../lib/publicador.cjs')
+const { getIntegrationHealth, publicarNoInstagram, testarConexoes } = require('../lib/publicador.cjs')
+const { acompanhar } = require('../despacho.cjs')
 const { gradeSemanalParaData, slugifyWine } = require('../lib/catalogo.cjs')
 
 const fabricaRoot = path.resolve(__dirname, '..')
@@ -242,6 +243,71 @@ describe('Fábrica Editorial Vinhedo Virtual — Testes Automatizados', () => {
       assert.equal(badHost, 403)
     } finally {
       await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('agendador segura peça aprovada futura e publica automaticamente quando chega o horário', async () => {
+    const day = '2099-12-10'
+    const dayDir = path.join(testLotsDir, day)
+    fs.mkdirSync(dayDir, { recursive: true })
+    const s1 = path.join(tempRoot, 'out', 'A-slide-01.jpg')
+    fs.copyFileSync(s1, path.join(dayDir, 'A-feed.jpg'))
+    fs.writeFileSync(path.join(dayDir, 'A-legenda.txt'), 'Legenda agendada.\n18+ · Beba com moderação.', 'utf8')
+    fs.writeFileSync(
+      path.join(dayDir, 'lote.json'),
+      JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '11:30', titulo: 'Post agendado' } } }),
+      'utf8'
+    )
+
+    const item = getItem(db, testLotsDir, day, 'A')
+    changeState(db, testLotsDir, testEnviosDir, 'aprovado', day, 'A', item.versao, '')
+
+    let fakeClock = ['2099-12-09', '21:00']
+    let publishCalls = 0
+    const handle = acompanhar(db, (d, id) => getItem(db, testLotsDir, d, id), {
+      rootDir: fabricaRoot,
+      intervalMs: 600000,
+      nowClock: () => fakeClock,
+      listItems: () => listItems(db, testLotsDir),
+      changeState: (act, d, id, ver, val) => changeState(db, testLotsDir, testEnviosDir, act, d, id, ver, val),
+      publicar: async () => {
+        publishCalls += 1
+        return { ok: true, publicacaoId: '1799999999999', permalink: 'https://www.instagram.com/p/TESTE123/' }
+      },
+    })
+    clearInterval(handle.timer)
+
+    await handle.verificar()
+    assert.equal(publishCalls, 0)
+    assert.equal(getItem(db, testLotsDir, day, 'A').estado, 'aprovado')
+
+    fakeClock = ['2099-12-10', '11:30']
+    await handle.verificar()
+    assert.equal(publishCalls, 1)
+    const afterPub = getItem(db, testLotsDir, day, 'A')
+    assert.equal(afterPub.estado, 'publicado')
+    assert.equal(afterPub.permalink, 'https://www.instagram.com/p/TESTE123/')
+  })
+
+  it('testarConexoes retorna diagnóstico limpo quando credenciais estão ausentes', async () => {
+    const prevSvc = process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY
+    const prevIg = process.env.META_IG_USER_ID
+    const prevTok = process.env.META_ACCESS_TOKEN
+    delete process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY
+    delete process.env.META_IG_USER_ID
+    delete process.env.META_ACCESS_TOKEN
+
+    try {
+      const diag = await testarConexoes()
+      assert.equal(diag.ok, false)
+      assert.equal(diag.supabase.ok, false)
+      assert.equal(diag.meta.ok, false)
+      assert.match(diag.supabase.mensagem, /SERVICE_ROLE/)
+      assert.match(diag.meta.mensagem, /META_IG_USER_ID/)
+    } finally {
+      if (prevSvc !== undefined) process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY = prevSvc
+      if (prevIg !== undefined) process.env.META_IG_USER_ID = prevIg
+      if (prevTok !== undefined) process.env.META_ACCESS_TOKEN = prevTok
     }
   })
 })

@@ -4,6 +4,9 @@ const path = require('node:path')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 
+const { localDateTime, CLOCK_PATTERN } = require('./lib/lotes.cjs')
+const { publicarNoInstagram } = require('./lib/publicador.cjs')
+
 const executar = promisify(execFile)
 const DEFAULT_AGENTAPI = path.join(os.homedir(), '.gemini', 'antigravity', 'bin', 'agentapi.bat')
 
@@ -51,6 +54,33 @@ async function dispararAntigravity({ rootDir, tipo, titulo, payload, model }) {
   }
 }
 
+function isDueNow(item, clock) {
+  const [today, now] = clock
+  return Boolean(item && item.dia === today && CLOCK_PATTERN.test(item.hora || '') && item.hora <= now)
+}
+
+function isFutureScheduled(item, clock) {
+  const [today, now] = clock
+  if (!item || !CLOCK_PATTERN.test(item.hora || '')) return false
+  return item.dia > today || (item.dia === today && item.hora > now)
+}
+
+function getNextScheduledSummary(items, clock = localDateTime()) {
+  const queued = (items || [])
+    .filter((i) => i.estado === 'aprovado' && isFutureScheduled(i, clock))
+    .sort((a, b) => (a.dia + ' ' + a.hora).localeCompare(b.dia + ' ' + b.hora))
+  if (!queued.length) return null
+  const next = queued[0]
+  return {
+    dia: next.dia,
+    id: next.id,
+    formato: next.formato,
+    hora: next.hora,
+    totalAguardando: queued.length,
+    resumo: `${next.id} (${next.formato}) em ${next.dia.split('-').reverse().join('/')} às ${next.hora}`,
+  }
+}
+
 function acompanhar(db, getItem, opts = {}) {
   const rootDir = opts.rootDir || path.resolve(__dirname)
   const onEvent = opts.onEvent || (() => {})
@@ -58,8 +88,16 @@ function acompanhar(db, getItem, opts = {}) {
     opts.enviar ||
     ((tipo, titulo, payload) =>
       dispararAntigravity({ rootDir, tipo, titulo, payload }))
+  const publicar = opts.publicar || publicarNoInstagram
+  const nowClock = opts.nowClock || localDateTime
+  const reloadEnv = opts.reloadEnv || (() => {})
+  const updateStation = opts.updateStation || (() => {})
+  const listAllItems = opts.listItems || null
+  const changeStateFn = opts.changeState || null
+  const intervalMs = Number(opts.intervalMs) || 15000
 
   let ocupado = false
+  const tentativasErro = new Map()
 
   async function verificar() {
     if (ocupado) return
@@ -69,40 +107,30 @@ function acompanhar(db, getItem, opts = {}) {
       const cfg = Object.fromEntries(cfgRows.map((r) => [r.chave, r.valor]))
       if (cfg.pausada === 'true') return
 
-      const candidatas = db
+      const clock = nowClock()
+
+      // 1. Pedidos de ajuste continuam acionando o agente criativo
+      const ajusteRows = db
         .prepare(
           `SELECT f.dia, f.id, f.versao, f.estado, f.motivo
            FROM fila f
            LEFT JOIN avisos_aprovacao a ON a.versao = f.versao
-           WHERE f.estado IN ('aprovado', 'ajuste')
+           WHERE f.estado = 'ajuste'
              AND (a.versao IS NULL OR (a.entregue = 0 AND a.tentar <= unixepoch()))`
         )
         .all()
 
-      const aprovadas = []
       const ajustes = []
-
-      for (const r of candidatas) {
+      for (const r of ajusteRows) {
         const item = getItem(r.dia, r.id)
-        if (!item || item.estado !== r.estado || item.versao !== r.versao) continue
+        if (!item || item.estado !== 'ajuste' || item.versao !== r.versao) continue
         const lease = db
           .prepare(
             `INSERT INTO avisos_aprovacao(versao, tentar) VALUES(?, unixepoch()+180)
              ON CONFLICT(versao) DO UPDATE SET tentar=excluded.tentar WHERE entregue=0 AND tentar<=unixepoch()`
           )
           .run(r.versao)
-        if (!lease.changes) continue
-        if (r.estado === 'aprovado') aprovadas.push({ dia: r.dia, id: r.id, versao: r.versao, hora: item.hora, formato: item.formato })
-        if (r.estado === 'ajuste') ajustes.push({ dia: r.dia, id: r.id, versao: r.versao, motivo: r.motivo })
-      }
-
-      if (aprovadas.length) {
-        await enviar('publicar-lote', 'Vinhedo · Publicar peças aprovadas', {
-          acao: 'publicar_aprovadas',
-          pecas: aprovadas,
-        })
-        for (const r of aprovadas) db.prepare('UPDATE avisos_aprovacao SET entregue=1 WHERE versao=?').run(r.versao)
-        onEvent({ tipo: 'despacho', acao: 'publicar_aprovadas', count: aprovadas.length })
+        if (lease.changes) ajustes.push({ dia: r.dia, id: r.id, versao: r.versao, motivo: r.motivo })
       }
 
       if (ajustes.length) {
@@ -113,22 +141,94 @@ function acompanhar(db, getItem, opts = {}) {
         for (const r of ajustes) db.prepare('UPDATE avisos_aprovacao SET entregue=1 WHERE versao=?').run(r.versao)
         onEvent({ tipo: 'despacho', acao: 'ajustar_pecas', count: ajustes.length })
       }
+
+      // 2. Publicação direta por horário (sem gastar tokens esperando!)
+      if (!changeStateFn || !listAllItems) return
+      const allItems = listAllItems()
+      const publishCandidates = allItems.filter((item) => {
+        if (!isDueNow(item, clock)) return false
+        if (item.estado === 'aprovado') return true
+        if (cfg.modo_operacao === 'autopilot' && item.estado === 'pendente' && item.qaStatus === 'aprovado') return true
+        return false
+      })
+
+      for (const item of publishCandidates) {
+        if ((tentativasErro.get(item.versao) || 0) >= 2) continue
+        const avisoRow = db.prepare('SELECT entregue, tentar FROM avisos_aprovacao WHERE versao=?').get(item.versao)
+        if (avisoRow?.entregue === 1) continue
+
+        const lease = db
+          .prepare(
+            `INSERT INTO avisos_aprovacao(versao, tentar) VALUES(?, unixepoch()+300)
+             ON CONFLICT(versao) DO UPDATE SET tentar=excluded.tentar WHERE entregue=0 AND tentar<=unixepoch()`
+          )
+          .run(item.versao)
+        if (!lease.changes) continue
+
+        try {
+          reloadEnv()
+          if (item.estado === 'pendente') {
+            changeStateFn('aprovado', item.dia, item.id, item.versao, '')
+          }
+          const reserva = changeStateFn('reservar', item.dia, item.id, item.versao, 'agora')
+          updateStation('05-publicacao', {
+            status: 'publicando',
+            tarefa: `Publicando ${item.formato} agendado (${item.hora} CG)...`,
+            diaAtual: item.dia,
+            pecaAtual: item.id,
+            progresso: 55,
+          })
+
+          const pub = await publicar(reserva, { dryRun: false })
+          const receipt = pub.permalink || pub.publicacaoId
+          changeStateFn('confirmar', item.dia, item.id, item.versao, receipt)
+          db.prepare('UPDATE avisos_aprovacao SET entregue=1 WHERE versao=?').run(item.versao)
+          tentativasErro.delete(item.versao)
+
+          updateStation('05-publicacao', {
+            status: 'ocioso',
+            tarefa: `Publicado às ${item.hora}: ${receipt}`,
+            diaAtual: item.dia,
+            pecaAtual: item.id,
+            progresso: 100,
+          })
+          onEvent({ tipo: 'lote', acao: 'publicado', dia: item.dia, id: item.id, permalink: pub.permalink || '' })
+        } catch (err) {
+          const fails = (tentativasErro.get(item.versao) || 0) + 1
+          tentativasErro.set(item.versao, fails)
+          try {
+            changeStateFn('incerto', item.dia, item.id, item.versao, `Falha na publicação automática (${item.hora}): ${err.message}`.slice(0, 1900))
+          } catch {}
+          updateStation('05-publicacao', {
+            status: 'erro',
+            tarefa: `Erro ao publicar ${item.id}: ${err.message}`.slice(0, 260),
+            diaAtual: item.dia,
+            pecaAtual: item.id,
+            progresso: 0,
+            logNivel: 'erro',
+          })
+          onEvent({ tipo: 'lote', acao: 'erro-publicacao', dia: item.dia, id: item.id, erro: err.message })
+        }
+      }
     } catch (err) {
-      console.error('Falha no despacho Antigravity:', err.message)
+      console.error('Falha no agendador/despacho:', err.message)
     } finally {
       ocupado = false
     }
   }
 
   verificar()
-  const timer = setInterval(verificar, 5000)
+  const timer = setInterval(verificar, intervalMs)
   timer.unref()
-  return timer
+  return { timer, verificar }
 }
 
 module.exports = {
   acompanhar,
   dispararAntigravity,
+  getNextScheduledSummary,
   gravarTarefa,
+  isDueNow,
+  isFutureScheduled,
   resolveAgentApi,
 }

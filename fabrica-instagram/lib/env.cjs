@@ -17,7 +17,7 @@ function parseEnvLine(line) {
   return { key, value }
 }
 
-function loadEnv(rootDir) {
+function loadEnv(rootDir, { override = false } = {}) {
   const loaded = []
   for (const name of ['.env', '.env.local']) {
     const filePath = path.join(rootDir, name)
@@ -26,7 +26,7 @@ function loadEnv(rootDir) {
     for (const line of raw.split(/\r?\n/)) {
       const parsed = parseEnvLine(line)
       if (!parsed) continue
-      if (process.env[parsed.key] === undefined || process.env[parsed.key] === '') {
+      if (override || process.env[parsed.key] === undefined || process.env[parsed.key] === '') {
         process.env[parsed.key] = parsed.value
       }
       loaded.push(parsed.key)

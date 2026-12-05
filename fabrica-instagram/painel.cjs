@@ -35,8 +35,8 @@ const {
 } = require('./lib/lotes.cjs')
 const { consultarCatalogo, gradeSemanalParaData } = require('./lib/catalogo.cjs')
 const { renderBatch } = require('./lib/compositor.cjs')
-const { getIntegrationHealth, publicarNoInstagram } = require('./lib/publicador.cjs')
-const { acompanhar, dispararAntigravity } = require('./despacho.cjs')
+const { getIntegrationHealth, publicarNoInstagram, testarConexoes } = require('./lib/publicador.cjs')
+const { acompanhar, dispararAntigravity, getNextScheduledSummary } = require('./despacho.cjs')
 const { renderShell } = require('./lib/ui.cjs')
 
 const lotsDir = path.join(root, 'lotes')
@@ -62,6 +62,7 @@ function buildSnapshot(selectedDay = null, history = false) {
     fuso: TIME_ZONE,
     config: getConfig(db),
     saude: getIntegrationHealth(),
+    proximaPublicacao: getNextScheduledSummary(items, clock),
     estacoes: getStationsState(db),
     logs: getRecentLogs(db, null, 45),
     hoje: today,
@@ -300,6 +301,13 @@ function createAppServer(port) {
           return sendJson(200, { ok: true, dispatch })
         }
 
+        if (url.pathname === '/api/testar-conexoes') {
+          loadEnv(root, { override: true })
+          const result = await testarConexoes()
+          bus.emit('evento', { tipo: 'saude', saude: result.saude })
+          return sendJson(200, result)
+        }
+
         if (url.pathname === '/api/publicar') {
           const dryRun = Boolean(data.dryRun)
           const item = getItem(db, lotsDir, data.dia, data.id)
@@ -365,6 +373,12 @@ async function serve(port) {
   insist(Number.isInteger(port) && port > 0 && port <= 65535, 'Porta inválida.')
   acompanhar(db, (d, id) => getItem(db, lotsDir, d, id), {
     rootDir: root,
+    lotsDir,
+    enviosDir,
+    listItems: () => listItems(db, lotsDir),
+    changeState: (action, dia, id, version, value) => changeState(db, lotsDir, enviosDir, action, dia, id, version, value),
+    updateStation: (id, data) => updateStationActivity(db, id, data),
+    reloadEnv: () => loadEnv(root, { override: true }),
     onEvent: (ev) => bus.emit('evento', ev),
   })
   const server = createAppServer(port)
@@ -403,6 +417,7 @@ node painel.cjs agendada DIA ID VERSAO "referência no Planejador/Meta"
 node painel.cjs incerto DIA ID VERSAO "motivo"
 node painel.cjs confirmar DIA ID VERSAO ID_META_OU_PERMALINK
 node painel.cjs publicar DIA ID VERSAO [--dry-run]
+node painel.cjs testar-meta
 node painel.cjs pendencias`
 
 async function runCli() {
@@ -442,6 +457,12 @@ async function runCli() {
   if (command === 'catalogo') {
     const cat = await consultarCatalogo(root, db, a1 || null)
     console.log(JSON.stringify(cat, null, 2))
+    return
+  }
+  if (command === 'testar-meta') {
+    loadEnv(root, { override: true })
+    const res = await testarConexoes()
+    console.log(JSON.stringify(res, null, 2))
     return
   }
   if (command === 'estacao') {
