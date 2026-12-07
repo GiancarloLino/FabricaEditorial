@@ -9,11 +9,23 @@ const root = __dirname
 const { loadEnv } = require('./lib/env.cjs')
 loadEnv(root)
 
-const { openDb, getConfig, setConfig, resolveDbPath } = require('./lib/db.cjs')
+const {
+  acquireProductionLock,
+  computeDbWatermark,
+  getConfig,
+  getProductionLock,
+  openDb,
+  releaseProductionLock,
+  resolveDbPath,
+  setConfig,
+} = require('./lib/db.cjs')
 const {
   STATIONS,
+  addAgentQuestion,
+  answerAgentQuestion,
   bus,
   getRecentLogs,
+  getStationMessages,
   getStationsState,
   readAgentDocs,
   updateStationActivity,
@@ -36,7 +48,18 @@ const {
 const { consultarCatalogo, gradeSemanalParaData } = require('./lib/catalogo.cjs')
 const { renderBatch } = require('./lib/compositor.cjs')
 const { getIntegrationHealth, publicarNoInstagram, testarConexoes } = require('./lib/publicador.cjs')
-const { acompanhar, dispararAntigravity, getNextScheduledSummary } = require('./despacho.cjs')
+const {
+  baixarReferenciaUrl,
+  findReferenceImage,
+  listarGarrafasComPreview,
+  salvarReferenciaUpload,
+} = require('./lib/garrafas.cjs')
+const {
+  acompanhar,
+  dispararAntigravity,
+  enviarRespostaAoAgente,
+  getNextScheduledSummary,
+} = require('./despacho.cjs')
 const { renderShell } = require('./lib/ui.cjs')
 
 const lotsDir = path.join(root, 'lotes')
@@ -44,6 +67,55 @@ const dbPath = resolveDbPath(root)
 const enviosDir = path.join(path.dirname(dbPath), 'envios')
 const db = openDb(root)
 const csrfToken = randomBytes(32).toString('hex')
+
+function addDaysIso(dayIso, offset) {
+  const base = Date.parse(dayIso + 'T12:00:00Z')
+  return new Date(base + offset * 86400000).toISOString().slice(0, 10)
+}
+
+function resolveNextTargetDay(clock = localDateTime()) {
+  const [today, now] = clock
+  const tomorrow = addDaysIso(today, 1)
+  const existingDays = new Set(days(lotsDir))
+  if (existingDays.has(today) || now >= '18:00') {
+    if (!existingDays.has(tomorrow)) return tomorrow
+    for (let i = 2; i <= 7; i++) {
+      const candidate = addDaysIso(today, i)
+      if (!existingDays.has(candidate)) return candidate
+    }
+    return tomorrow
+  }
+  return today
+}
+
+function computeLotsSignature(dir) {
+  if (!fs.existsSync(dir)) return ''
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()
+    return entries
+      .map((d) => {
+        const sub = path.join(dir, d)
+        const files = fs.readdirSync(sub).sort().map((f) => {
+          const st = fs.lstatSync(path.join(sub, f), { throwIfNoEntry: false })
+          return st ? `${f}:${st.size}:${Math.floor(st.mtimeMs)}` : f
+        })
+        return `${d}[${files.join(',')}]`
+      })
+      .join(';')
+  } catch {
+    return ''
+  }
+}
+
+function captureEnvConversationId() {
+  const convId = String(process.env.ANTIGRAVITY_CONVERSATION_ID || '').trim()
+  if (convId && /^[0-9a-f-]{16,}$/i.test(convId)) {
+    try {
+      setConfig(db, 'fabrica_conversation_id', convId)
+    } catch {}
+  }
+  return convId
+}
 
 function buildSnapshot(selectedDay = null, history = false) {
   const dates = days(lotsDir)
@@ -56,14 +128,19 @@ function buildSnapshot(selectedDay = null, history = false) {
   const currentDay = selectedDay && available.includes(selectedDay) ? selectedDay : history ? pastDays[0] || dates[0] || null : activeDays[0] || null
   const items = currentDay ? listItems(db, lotsDir, currentDay).map((p) => ({ ...p, expirada: expired(p, clock) })) : []
   const pendingCount = items.filter((i) => i.estado === 'pendente' && !i.expirada).length
+  const estacoes = getStationsState(db)
+  const perguntasAbertasTotal = estacoes.reduce((acc, s) => acc + (s.perguntasAbertas || 0), 0)
 
   return {
     agora: clock[0] + ' ' + clock[1],
     fuso: TIME_ZONE,
     config: getConfig(db),
     saude: getIntegrationHealth(),
+    producaoAtiva: getProductionLock(db),
+    proximoDiaAlvo: resolveNextTargetDay(clock),
+    perguntasAbertasTotal,
     proximaPublicacao: getNextScheduledSummary(items, clock),
-    estacoes: getStationsState(db),
+    estacoes,
     logs: getRecentLogs(db, null, 45),
     hoje: today,
     gradeHoje: gradeSemanalParaData(today),
@@ -90,10 +167,11 @@ async function readRequestBody(req, maxBytes = 131072) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-function createAppServer(port) {
+function createAppServer(port, opts = {}) {
   let host = '127.0.0.1:' + port
   let origin = 'http://' + host
   const sseClients = new Set()
+  const watchIntervalMs = Number(opts.watchIntervalMs) || 1000
 
   const broadcast = (payload) => {
     const frame = `data: ${JSON.stringify(payload)}\n\n`
@@ -108,6 +186,19 @@ function createAppServer(port) {
 
   const onBusEvent = (ev) => broadcast(ev)
   bus.on('evento', onBusEvent)
+
+  let lastWatermark = `${computeDbWatermark(db)}|${computeLotsSignature(lotsDir)}`
+  const watcher = setInterval(() => {
+    if (!sseClients.size) return
+    try {
+      const current = `${computeDbWatermark(db)}|${computeLotsSignature(lotsDir)}`
+      if (current !== lastWatermark) {
+        lastWatermark = current
+        broadcast({ tipo: 'sync', snapshot: buildSnapshot(null, false) })
+      }
+    } catch {}
+  }, watchIntervalMs)
+  watcher.unref()
 
   const heartbeat = setInterval(() => {
     for (const res of sseClients) {
@@ -150,6 +241,7 @@ function createAppServer(port) {
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
         })
+        lastWatermark = `${computeDbWatermark(db)}|${computeLotsSignature(lotsDir)}`
         res.write(`data: ${JSON.stringify({ tipo: 'init', snapshot: buildSnapshot(url.searchParams.get('dia'), url.searchParams.get('historico') === '1') })}\n\n`)
         sseClients.add(res)
         req.on('close', () => sseClients.delete(res))
@@ -169,6 +261,26 @@ function createAppServer(port) {
         return sendJson(200, cat)
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/acervo/garrafas') {
+        const cat = await consultarCatalogo(root, db, null)
+        const items = listarGarrafasComPreview(root, cat.vinhos)
+        return sendJson(200, {
+          ok: true,
+          total: items.length,
+          comFoto: items.filter((i) => i.temFotoLocal).length,
+          itens: items,
+        })
+      }
+
+      const refImgMatch = /^\/acervo\/garrafas\/([a-z0-9-]+)$/.exec(url.pathname)
+      if (req.method === 'GET' && refImgMatch) {
+        const filePath = findReferenceImage(root, refImgMatch[1])
+        if (!filePath) return send(404, 'text/plain; charset=utf-8', 'Referência não encontrada.')
+        const ext = path.extname(filePath).toLowerCase()
+        const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+        return send(200, mime, fs.readFileSync(filePath))
+      }
+
       const agentGetMatch = /^\/api\/agentes\/([a-z0-9-]+)$/.exec(url.pathname)
       if (req.method === 'GET' && agentGetMatch) {
         const id = agentGetMatch[1]
@@ -178,6 +290,7 @@ function createAppServer(port) {
           estacao: station,
           docs: readAgentDocs(root, id),
           logs: getRecentLogs(db, id, 40),
+          mensagens: getStationMessages(db, id, 50),
         })
       }
 
@@ -226,7 +339,11 @@ function createAppServer(port) {
       if (req.method === 'POST') {
         insist(req.headers.origin === origin, 'Origem inválida.')
         const contentType = req.headers['content-type']?.split(';')[0] || ''
-        const rawBody = await readRequestBody(req)
+        const maxLimit =
+          url.pathname === '/api/acervo/garrafas' || /^\/api\/agentes\/[a-z0-9-]+\/responder$/.test(url.pathname)
+            ? 12 * 1024 * 1024
+            : 131072
+        const rawBody = await readRequestBody(req, maxLimit)
 
         if (url.pathname === '/decidir') {
           let payload
@@ -257,6 +374,62 @@ function createAppServer(port) {
         const data = JSON.parse(rawBody || '{}')
         insist(data.token === csrfToken, 'Token de segurança inválido.')
 
+        const agentAnswerMatch = /^\/api\/agentes\/([a-z0-9-]+)\/responder$/.exec(url.pathname)
+        if (agentAnswerMatch) {
+          const stationId = agentAnswerMatch[1]
+          let anexoPath = null
+          if (data.anexoDataUrl && data.anexoSlug) {
+            const savedRef = salvarReferenciaUpload(root, {
+              slug: data.anexoSlug,
+              nome: data.anexoNome || data.anexoSlug,
+              dataUrl: data.anexoDataUrl,
+              fonte: 'Foto enviada pelo proprietário na conversa do estúdio',
+            })
+            anexoPath = savedRef.arquivo
+          }
+          const ans = answerAgentQuestion(db, stationId, {
+            mensagem: data.mensagem,
+            questionId: data.questionId,
+            dia: data.dia,
+            pecaId: data.pecaId,
+          })
+          let dispatch = null
+          if (data.disparar !== false && typeof opts.enviarResposta === 'function') {
+            dispatch = await opts.enviarResposta({
+              db,
+              rootDir: root,
+              estacao: stationId,
+              mensagem: ans.mensagem,
+              conversationId: ans.conversationId,
+              dia: ans.dia,
+              pecaId: ans.pecaId,
+              anexoPath,
+            })
+          } else if (data.disparar !== false && process.env.FABRICA_DISABLE_DISPATCH !== '1') {
+            try {
+              dispatch = await enviarRespostaAoAgente({
+                db,
+                rootDir: root,
+                estacao: stationId,
+                mensagem: ans.mensagem,
+                conversationId: ans.conversationId,
+                dia: ans.dia,
+                pecaId: ans.pecaId,
+                anexoPath,
+              })
+            } catch (err) {
+              dispatch = { aviso: err.message }
+            }
+          }
+          return sendJson(200, {
+            ok: true,
+            resposta: ans,
+            anexoPath,
+            dispatch,
+            mensagens: getStationMessages(db, stationId, 50),
+          })
+        }
+
         const agentPostMatch = /^\/api\/agentes\/([a-z0-9-]+)$/.exec(url.pathname)
         if (agentPostMatch) {
           const id = agentPostMatch[1]
@@ -268,6 +441,29 @@ function createAppServer(port) {
         if (stationPostMatch) {
           const state = updateStationActivity(db, stationPostMatch[1], data)
           return sendJson(200, { ok: true, state })
+        }
+
+        if (url.pathname === '/api/acervo/garrafas') {
+          let result
+          if (data.dataUrl) {
+            result = salvarReferenciaUpload(root, {
+              slug: data.slug,
+              nome: data.nome,
+              dataUrl: data.dataUrl,
+              fonte: data.fonte,
+            })
+          } else if (data.url) {
+            result = await baixarReferenciaUrl(root, {
+              slug: data.slug,
+              url: data.url,
+              nome: data.nome,
+              fonte: data.fonte || 'Link oficial enviado pelo painel',
+            })
+          } else {
+            throw new Error('Envie uma imagem (dataUrl) ou uma URL HTTPS da garrafa.')
+          }
+          bus.emit('evento', { tipo: 'acervo', slug: result.slug })
+          return sendJson(200, result)
         }
 
         if (url.pathname === '/api/config') {
@@ -284,21 +480,42 @@ function createAppServer(port) {
           insist(cfg.pausada !== 'true', 'Fábrica pausada. Retome a operação antes de acionar os agentes.')
           const acao = data.acao || 'produzir-lote'
           const estacaoAlvo = data.estacao || '01-pauta'
-          const [today] = localDateTime()
-          const diaAlvo = data.dia || today
+          const diaAlvo = data.dia || resolveNextTargetDay()
+
+          if (acao === 'produzir-lote') {
+            const lockRes = acquireProductionLock(db, { dia: diaAlvo, origem: 'painel', ttlSec: 900 })
+            if (!lockRes.ok) {
+              return sendJson(409, {
+                ok: false,
+                error: `Já existe uma produção em andamento para ${lockRes.active.dia} (iniciada por ${lockRes.active.origem}). Aguarde ela finalizar.`,
+                lock: lockRes.active,
+              })
+            }
+          }
+
           updateStationActivity(db, estacaoAlvo, {
             status: 'trabalhando',
             tarefa: acao === 'testar-estacao' ? `Executando estação ${estacaoAlvo}` : `Disparando produção editorial (${diaAlvo})`,
             diaAtual: diaAlvo,
             progresso: 10,
           })
-          const dispatch = await dispararAntigravity({
-            rootDir: root,
-            tipo: acao,
-            titulo: `Vinhedo · ${acao} (${diaAlvo})`,
-            payload: { acao, estacao: estacaoAlvo, dia: diaAlvo, modo: cfg.modo_operacao },
-          })
-          return sendJson(200, { ok: true, dispatch })
+
+          let dispatch
+          try {
+            const fn = typeof opts.disparar === 'function' ? opts.disparar : dispararAntigravity
+            dispatch = await fn({
+              db,
+              rootDir: root,
+              tipo: acao,
+              titulo: `Vinhedo · ${acao} (${diaAlvo})`,
+              payload: { acao, estacao: estacaoAlvo, dia: diaAlvo, modo: cfg.modo_operacao },
+            })
+          } catch (err) {
+            if (acao === 'produzir-lote') releaseProductionLock(db)
+            throw err
+          }
+          bus.emit('evento', { tipo: 'sync', snapshot: buildSnapshot(null, false) })
+          return sendJson(200, { ok: true, diaAlvo, dispatch })
         }
 
         if (url.pathname === '/api/testar-conexoes') {
@@ -365,6 +582,7 @@ function createAppServer(port) {
   server.on('close', () => {
     bus.off('evento', onBusEvent)
     clearInterval(heartbeat)
+    clearInterval(watcher)
   })
   return server
 }
@@ -409,6 +627,9 @@ const help = `node painel.cjs servir [porta=8097]
 node painel.cjs fila [AAAA-MM-DD]
 node painel.cjs catalogo [AAAA-MM-DD]
 node painel.cjs estacao <id> <status> "<tarefa>" [--dia=AAAA-MM-DD] [--peca=A] [--progresso=50]
+node painel.cjs perguntar <id> "<pergunta>" [--dia=AAAA-MM-DD] [--peca=A]
+node painel.cjs lock status|adquirir|liberar [AAAA-MM-DD]
+node painel.cjs salvar-referencia <slug> <https-url> [--nome="..."] [--fonte="..."]
 node painel.cjs compor <manifesto.json>
 node painel.cjs qa DIA ID VERSAO aprovado|reprovado "<resumo>"
 node painel.cjs decidir DIA ID VERSAO aprovado|ajuste|descartado [motivo]
@@ -430,7 +651,7 @@ async function runCli() {
   }
   if (command === 'pendencias') {
     const [hoje, agora] = localDateTime()
-    const amanha = new Date(Date.parse(hoje + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10)
+    const amanha = addDaysIso(hoje, 1)
     const pendentes = db
       .prepare("SELECT dia,id,versao,estado FROM fila WHERE estado IN ('aprovado','ajuste','agendada','incerto','reservado','publicado')")
       .all()
@@ -466,6 +687,7 @@ async function runCli() {
     return
   }
   if (command === 'estacao') {
+    captureEnvConversationId()
     const state = updateStationActivity(db, a1, {
       status: a2,
       tarefa: a3 || '',
@@ -474,6 +696,38 @@ async function runCli() {
       progresso: flags.progresso !== undefined ? Number(flags.progresso) : 0,
     })
     console.log(JSON.stringify(state))
+    return
+  }
+  if (command === 'perguntar') {
+    const convId = captureEnvConversationId()
+    const created = addAgentQuestion(db, a1, {
+      mensagem: a2,
+      dia: flags.dia || null,
+      pecaId: flags.peca || null,
+      conversationId: convId || null,
+    })
+    console.log(JSON.stringify(created))
+    return
+  }
+  if (command === 'lock') {
+    if (a1 === 'adquirir') {
+      const target = a2 || resolveNextTargetDay()
+      console.log(JSON.stringify(acquireProductionLock(db, { dia: target, origem: flags.origem || 'cli', ttlSec: 900 })))
+    } else if (a1 === 'liberar') {
+      console.log(JSON.stringify(releaseProductionLock(db)))
+    } else {
+      console.log(JSON.stringify({ active: getProductionLock(db) }))
+    }
+    return
+  }
+  if (command === 'salvar-referencia') {
+    const out = await baixarReferenciaUrl(root, {
+      slug: a1,
+      url: a2,
+      nome: flags.nome || a1,
+      fonte: flags.fonte || a2,
+    })
+    console.log(JSON.stringify(out, null, 2))
     return
   }
   if (command === 'compor') {
@@ -534,9 +788,11 @@ if (require.main === module) {
 
 module.exports = {
   buildSnapshot,
+  computeLotsSignature,
   createAppServer,
   db,
   enviosDir,
   lotsDir,
+  resolveNextTargetDay,
   serve,
 }

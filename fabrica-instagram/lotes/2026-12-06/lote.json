@@ -1,0 +1,23 @@
+{
+  "conta": "@vinhedovirtual",
+  "pecas": {
+    "A": {
+      "formato": "Story",
+      "hora": "11:30",
+      "titulo": "Rosé seco pesa no almoço?",
+      "vinho": "LA LINDA ROSÉ",
+      "objetivo": "Aquecimento de domingo e pedidos (link na bio)",
+      "cenario": "Mesa de madeira clara com luz natural da manhã",
+      "arquivo": "A-story.jpg"
+    },
+    "B": {
+      "formato": "Story",
+      "hora": "18:30",
+      "titulo": "15 minutos mudam o seu tinto",
+      "vinho": "SAINT FELICIEN MALBEC",
+      "objetivo": "Fechamento suave da semana e conversa no Direct",
+      "cenario": "Aparador de madeira escura com luz dourada de fim de tarde",
+      "arquivo": "B-story.jpg"
+    }
+  }
+}

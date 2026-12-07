@@ -132,9 +132,29 @@ function updateStationActivity(db, stationId, opts = {}) {
   return state
 }
 
+function getOpenQuestionMap(db) {
+  const rows = db
+    .prepare(
+      `SELECT estacao, id, mensagem, dia, pecaId, conversationId, criadoEm
+       FROM mensagens_agentes
+       WHERE autor = 'agente' AND status = 'aberta'
+       ORDER BY id DESC`
+    )
+    .all()
+  const byStation = new Map()
+  for (const r of rows) {
+    if (!byStation.has(r.estacao)) {
+      byStation.set(r.estacao, { count: 0, latest: r })
+    }
+    byStation.get(r.estacao).count += 1
+  }
+  return byStation
+}
+
 function getStationsState(db) {
   const rows = db.prepare('SELECT * FROM atividade_agentes').all()
   const byId = new Map(rows.map((r) => [r.estacao, r]))
+  const qMap = getOpenQuestionMap(db)
   return STATIONS.map((meta) => {
     const live = byId.get(meta.id) || {
       estacao: meta.id,
@@ -145,8 +165,133 @@ function getStationsState(db) {
       progresso: 0,
       atualizadoEm: null,
     }
-    return { ...meta, ...live }
+    const qInfo = qMap.get(meta.id)
+    return {
+      ...meta,
+      ...live,
+      perguntasAbertas: qInfo ? qInfo.count : 0,
+      perguntaAtual: qInfo ? qInfo.latest.mensagem : '',
+    }
   })
+}
+
+function addAgentQuestion(db, stationId, opts = {}) {
+  assertStationId(stationId)
+  const mensagem = String(opts.mensagem || '').trim().slice(0, 2000)
+  if (!mensagem) throw new Error('Informe o texto da pergunta.')
+  const dia = opts.dia ? String(opts.dia).trim().slice(0, 10) : null
+  const pecaId = opts.pecaId ? String(opts.pecaId).trim().slice(0, 12) : null
+  const conversationId = opts.conversationId ? String(opts.conversationId).trim().slice(0, 120) : null
+  const now = new Date().toISOString()
+
+  const info = db
+    .prepare(
+      `INSERT INTO mensagens_agentes (estacao, autor, mensagem, status, dia, pecaId, conversationId, criadoEm)
+       VALUES (?, 'agente', ?, 'aberta', ?, ?, ?, ?)`
+    )
+    .run(stationId, mensagem, dia, pecaId, conversationId, now)
+
+  updateStationActivity(db, stationId, {
+    status: 'aguardando',
+    tarefa: `Pergunta: ${mensagem.slice(0, 220)}`,
+    diaAtual: dia,
+    pecaAtual: pecaId,
+    progresso: opts.progresso ?? 50,
+    logNivel: 'aviso',
+    logMensagem: `Pergunta ao proprietário: ${mensagem}`,
+  })
+
+  const created = {
+    id: Number(info.lastInsertRowid),
+    estacao: stationId,
+    autor: 'agente',
+    mensagem,
+    status: 'aberta',
+    dia,
+    pecaId,
+    conversationId,
+    criadoEm: now,
+  }
+  bus.emit('evento', { tipo: 'pergunta', ...created })
+  return created
+}
+
+function answerAgentQuestion(db, stationId, opts = {}) {
+  assertStationId(stationId)
+  const mensagem = String(opts.mensagem || '').trim().slice(0, 2000)
+  if (!mensagem) throw new Error('Digite uma resposta para enviar ao agente.')
+  const now = new Date().toISOString()
+
+  const openQuestions = db
+    .prepare(
+      `SELECT id, dia, pecaId, conversationId FROM mensagens_agentes
+       WHERE estacao = ? AND autor = 'agente' AND status = 'aberta'
+       ORDER BY id DESC`
+    )
+    .all(stationId)
+
+  const targetQ = opts.questionId
+    ? openQuestions.find((q) => Number(q.id) === Number(opts.questionId)) || openQuestions[0]
+    : openQuestions[0]
+
+  const info = db
+    .prepare(
+      `INSERT INTO mensagens_agentes (estacao, autor, mensagem, status, dia, pecaId, conversationId, respostaId, criadoEm, respondidoEm)
+       VALUES (?, 'usuario', ?, 'respondida', ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      stationId,
+      mensagem,
+      opts.dia || targetQ?.dia || null,
+      opts.pecaId || targetQ?.pecaId || null,
+      targetQ?.conversationId || null,
+      targetQ?.id || null,
+      now,
+      now
+    )
+
+  if (openQuestions.length) {
+    db.prepare(
+      `UPDATE mensagens_agentes SET status = 'respondida', respondidoEm = ?
+       WHERE estacao = ? AND autor = 'agente' AND status = 'aberta'`
+    ).run(now, stationId)
+  }
+
+  updateStationActivity(db, stationId, {
+    status: 'trabalhando',
+    tarefa: `Resposta recebida: retomando trabalho...`,
+    diaAtual: opts.dia || targetQ?.dia || null,
+    pecaAtual: opts.pecaId || targetQ?.pecaId || null,
+    progresso: 60,
+    logMensagem: `Resposta do proprietário: ${mensagem}`,
+  })
+
+  const payload = {
+    id: Number(info.lastInsertRowid),
+    estacao: stationId,
+    autor: 'usuario',
+    mensagem,
+    dia: opts.dia || targetQ?.dia || null,
+    pecaId: opts.pecaId || targetQ?.pecaId || null,
+    conversationId: targetQ?.conversationId || null,
+    criadoEm: now,
+  }
+  bus.emit('evento', { tipo: 'resposta', ...payload })
+  return payload
+}
+
+function getStationMessages(db, stationId, limit = 50) {
+  assertStationId(stationId)
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50))
+  return db
+    .prepare(
+      `SELECT id, estacao, autor, mensagem, status, dia, pecaId, conversationId, respostaId, criadoEm, respondidoEm
+       FROM mensagens_agentes
+       WHERE estacao = ?
+       ORDER BY id ASC
+       LIMIT ?`
+    )
+    .all(stationId, safeLimit)
 }
 
 function getRecentLogs(db, stationId = null, limit = 40) {
@@ -166,9 +311,13 @@ module.exports = {
   STATIONS,
   VALID_IDS,
   VALID_STATUSES,
+  addAgentQuestion,
+  answerAgentQuestion,
   assertStationId,
   bus,
+  getOpenQuestionMap,
   getRecentLogs,
+  getStationMessages,
   getStationsState,
   readAgentDocs,
   updateStationActivity,

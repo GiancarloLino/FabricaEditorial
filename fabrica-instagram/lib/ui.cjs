@@ -34,6 +34,9 @@ function renderShell({ token, snapshot, notice = '' }) {
   const modo = config.modo_operacao === 'autopilot' ? 'autopilot' : 'homologacao'
   const pendencias = Array.isArray(snapshot?.saude?.pendencias) ? snapshot.saude.pendencias : []
   const metaPronta = Boolean(snapshot?.saude?.meta?.prontaParaPublicar)
+  const lock = snapshot?.producaoAtiva || null
+  const produceDisabled = pausada || Boolean(lock)
+  const produceLabel = lock ? (lock.dia ? `Produção em andamento (${lock.dia})` : 'Produção em andamento') : 'Produzir lote agora'
 
   return `<!doctype html>
 <html lang="pt-BR">
@@ -86,10 +89,16 @@ function renderShell({ token, snapshot, notice = '' }) {
             type="button"
             id="btn-produce-lot"
             class="btn btn-primary"
-            ${pausada ? 'disabled' : ''}
+            ${produceDisabled ? 'disabled' : ''}
           >
-            <span class="btn-label">Produzir lote agora</span>
+            <span class="btn-label">${escapeHtml(produceLabel)}</span>
           </button>
+
+          <button
+            type="button"
+            id="btn-open-acervo"
+            class="btn btn-secondary"
+          >Acervo de garrafas</button>
         </div>
 
         <div class="health-bar" aria-label="Estado das integrações">
@@ -213,6 +222,7 @@ function renderShell({ token, snapshot, notice = '' }) {
 
       <div class="drawer-tabs" role="tablist" aria-label="Seções do agente">
         <button type="button" class="drawer-tab is-active" role="tab" aria-selected="true" data-tab="logs">Ao vivo &amp; Logs</button>
+        <button type="button" id="drawer-tab-conversa" class="drawer-tab" role="tab" aria-selected="false" data-tab="conversa" data-drawer-tab="conversa">Conversa <span id="drawer-conversa-badge" class="count-badge" hidden>0</span></button>
         <button type="button" class="drawer-tab" role="tab" aria-selected="false" data-tab="prompt">Prompt (PROMPT.md)</button>
         <button type="button" class="drawer-tab" role="tab" aria-selected="false" data-tab="skill">Skill (SKILL.md)</button>
         <button type="button" class="drawer-tab" role="tab" aria-selected="false" data-tab="aprendizados">Aprendizados (APRENDIZADOS.md)</button>
@@ -236,6 +246,38 @@ function renderShell({ token, snapshot, notice = '' }) {
           <button type="button" id="btn-confirm-cancel" class="btn btn-secondary">Cancelar</button>
           <button type="button" id="btn-confirm-ok" class="btn btn-primary">Confirmar</button>
         </div>
+      </div>
+    </div>
+
+    <div id="acervo-backdrop" class="modal-backdrop" hidden>
+      <div
+        id="acervo-modal"
+        class="modal-card modal-card-wide"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="acervo-modal-title"
+      >
+        <div class="modal-head">
+          <div>
+            <h3 id="acervo-modal-title" class="modal-title">Acervo de garrafas</h3>
+            <p id="acervo-summary" class="acervo-summary">Carregando acervo...</p>
+          </div>
+          <button type="button" id="btn-close-acervo" class="btn btn-ghost btn-icon" aria-label="Fechar acervo de garrafas">✕</button>
+        </div>
+        <div class="acervo-toolbar">
+          <input
+            type="search"
+            id="acervo-search"
+            class="text-input acervo-search-input"
+            placeholder="Buscar vinho..."
+            aria-label="Buscar vinho no acervo"
+          >
+          <div class="mode-switch acervo-filter-switch" role="group" aria-label="Filtrar vinhos">
+            <button type="button" id="btn-acervo-filter-all" class="mode-option is-active" data-acervo-filter="all" aria-pressed="true">Todos</button>
+            <button type="button" id="btn-acervo-filter-missing" class="mode-option" data-acervo-filter="missing" aria-pressed="false">Sem foto</button>
+          </div>
+        </div>
+        <div id="acervo-body" class="acervo-body"></div>
       </div>
     </div>
 

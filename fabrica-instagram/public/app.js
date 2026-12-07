@@ -66,6 +66,14 @@
     docDrafts: new Map(),
     docDirty: new Map(),
     docSaveNotice: '',
+    conversaDrafts: new Map(),
+    acervoOpen: false,
+    acervoLoading: false,
+    acervoError: '',
+    acervoData: null,
+    acervoSearch: '',
+    acervoFilter: 'all',
+    acervoUrlDrafts: new Map(),
     pieceNotes: new Map(),
     carouselSlide: new Map(),
     dryRunPlans: new Map(),
@@ -161,9 +169,21 @@
       data = null
     }
     if (!res.ok || (data && data.ok === false)) {
-      throw new Error(data?.error || `Falha na solicitação (${res.status}). Tente novamente.`)
+      const err = new Error(data?.error || `Falha na solicitação (${res.status}). Tente novamente.`)
+      err.status = res.status
+      err.data = data
+      throw err
     }
     return data
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result || ''))
+      reader.onerror = () => reject(new Error('Não foi possível ler o arquivo selecionado.'))
+      reader.readAsDataURL(file)
+    })
   }
 
   function setBusy(btn, busy, busyText) {
@@ -608,8 +628,25 @@
 
     const btnProduce = document.getElementById('btn-produce-lot')
     if (btnProduce && !btnProduce.classList.contains('is-busy')) {
-      btnProduce.disabled = pausada
-      btnProduce.title = pausada ? 'Retome a fábrica para iniciar uma nova produção' : ''
+      const lock = snap.producaoAtiva || null
+      const labelEl = btnProduce.querySelector('.btn-label') || btnProduce
+      if (lock) {
+        const lockLabel = lock.dia ? `Produção em andamento (${lock.dia})` : 'Produção em andamento'
+        btnProduce.disabled = true
+        labelEl.textContent = lockLabel
+        btnProduce.dataset.origText = lockLabel
+        btnProduce.title = `Produção em andamento para ${lock.dia || 'o próximo lote'} (iniciada por ${lock.origem || 'sistema'}). Aguarde finalizar.`
+      } else if (pausada) {
+        btnProduce.disabled = true
+        labelEl.textContent = 'Produzir lote agora'
+        btnProduce.dataset.origText = 'Produzir lote agora'
+        btnProduce.title = 'Retome a fábrica para iniciar uma nova produção'
+      } else {
+        btnProduce.disabled = false
+        labelEl.textContent = 'Produzir lote agora'
+        btnProduce.dataset.origText = 'Produzir lote agora'
+        btnProduce.title = 'Produz o próximo lote pendente na esteira'
+      }
     }
 
     // SSE Pill
@@ -805,17 +842,19 @@
         const isStandby = s.status === 'standby' || !s.ativo
         const isError = s.status === 'erro'
         const isSelected = state.activeStationId === s.id
+        const openQuestions = Number(s.perguntasAbertas) || 0
+        const hasQuestion = openQuestions > 0 || s.status === 'aguardando'
         const pct = Math.max(0, Math.min(100, Number(s.progresso) || 0))
         const statusText = STATUS_LABELS[s.status] || s.status
 
         return `
           <button
             type="button"
-            class="station-bay ${working ? 'is-working' : ''} ${isStandby ? 'is-standby' : ''} ${isError ? 'is-error' : ''} ${isSelected ? 'is-selected' : ''}"
+            class="station-bay ${working ? 'is-working' : ''} ${isStandby ? 'is-standby' : ''} ${isError ? 'is-error' : ''} ${isSelected ? 'is-selected' : ''} ${hasQuestion ? 'has-question' : ''}"
             data-station="${esc(s.id)}"
             data-status="${esc(s.status)}"
             data-anim="${esc(s.bancada?.anim || 'idle')}"
-            aria-label="Estação ${esc(s.numero)} ${esc(s.titulo)} — ${esc(statusText)}"
+            aria-label="Estação ${esc(s.numero)} ${esc(s.titulo)} — ${esc(statusText)}${hasQuestion ? ' — Pergunta aguardando resposta' : ''}"
           >
             <span class="bay-lamp-glow" aria-hidden="true"></span>
             <span class="bay-flash" aria-hidden="true"></span>
@@ -823,6 +862,7 @@
               <span class="bay-badge-dot" aria-hidden="true"></span>
               <span class="bay-badge-num">${esc(s.numero)}</span>
               <span class="bay-badge-name">${esc(s.nome)}</span>
+              ${hasQuestion ? '<span class="bay-question-pill">? Pergunta</span>' : ''}
               ${isStandby ? '<span class="bay-standby-tag">Fase 2</span>' : ''}
             </span>
             <span class="task-bubble">
@@ -830,6 +870,11 @@
                 <span class="task-bubble-status">${esc(statusText)}</span>
                 <span class="task-bubble-pct">${pct}%</span>
               </span>
+              ${
+                hasQuestion
+                  ? `<span class="task-question-badge">? ${openQuestions > 1 ? `${openQuestions} perguntas aguardando` : 'Pergunta aguardando resposta'}</span>`
+                  : ''
+              }
               <span class="task-bubble-text">${esc(s.tarefa || s.descricao)}</span>
               <span class="task-progress-track">
                 <span class="task-progress-fill" data-pct="${pct}"></span>
@@ -1138,11 +1183,21 @@
         const goBtn = document.getElementById('btn-empty-go-desk')
         if (goBtn) goBtn.addEventListener('click', () => switchView(null, false))
       } else {
+        const lock = state.snapshot?.producaoAtiva || null
+        const emptyDisabled = pausada || Boolean(lock)
+        const emptyLabel = lock
+          ? (lock.dia ? `Produção em andamento (${lock.dia})` : 'Produção em andamento')
+          : 'Produzir lote agora'
+        const emptyTitle = lock
+          ? `Produção em andamento para ${lock.dia || 'o próximo lote'} (iniciada por ${lock.origem || 'sistema'}). Aguarde finalizar.`
+          : pausada
+          ? 'Retome a fábrica para iniciar uma nova produção'
+          : 'Dispara a produção do próximo lote pendente na esteira'
         container.innerHTML = `
           <div class="empty-state-card">
             <h3 class="empty-state-title">Nenhuma peça aguardando aprovação</h3>
             <p class="empty-state-desc">O lote ativo está vazio. Acione a esteira para a Estação 01 consultar o catálogo no Supabase, escolher os rótulos e gerar as peças para sua revisão.</p>
-            <button type="button" id="btn-empty-produce" class="btn btn-primary" ${pausada ? 'disabled' : ''}>Produzir lote agora</button>
+            <button type="button" id="btn-empty-produce" class="btn btn-primary" ${emptyDisabled ? 'disabled' : ''} title="${esc(emptyTitle)}"><span class="btn-label">${esc(emptyLabel)}</span></button>
           </div>
         `
         const prodBtn = document.getElementById('btn-empty-produce')
@@ -1229,15 +1284,15 @@
                     >${esc(savedNote)}</textarea>
                     <div class="field-error" data-note-error="${esc(key)}" hidden></div>
                     <div class="decision-actions">
-                      <button type="button" class="btn btn-success" data-decide="aprovado" data-piece-key="${esc(key)}">Aprovar</button>
+                      <button type="button" class="btn btn-success" data-decide="aprovado" data-piece-key="${esc(key)}" title="Aprova e agenda para o servidor publicar sozinho no horário marcado">Aprovar p/ ${esc(p.hora || 'agendar')}</button>
                       <button type="button" class="btn btn-warning" data-decide="ajuste" data-piece-key="${esc(key)}">Pedir ajuste</button>
                       <button type="button" class="btn btn-danger" data-decide="descartado" data-piece-key="${esc(key)}">Descartar</button>
                       <span class="decision-actions-spacer"></span>
                       ${
                         canPublish
                           ? `
-                        <button type="button" class="btn btn-secondary" data-publish="dry" data-piece-key="${esc(key)}">Simular Publicação (Dry-Run)</button>
-                        <button type="button" class="btn btn-primary" data-publish="real" data-piece-key="${esc(key)}">Publicar agora</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-publish="dry" data-piece-key="${esc(key)}">Simular Publicação (Dry-Run)</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-publish="real" data-piece-key="${esc(key)}">Publicar agora</button>
                       `
                           : ''
                       }
@@ -1246,8 +1301,8 @@
                       : canPublish
                       ? `
                     <div class="decision-actions">
-                      <button type="button" class="btn btn-secondary" data-publish="dry" data-piece-key="${esc(key)}">Simular Publicação (Dry-Run)</button>
-                      <button type="button" class="btn btn-primary" data-publish="real" data-piece-key="${esc(key)}">Publicar agora</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-publish="dry" data-piece-key="${esc(key)}">Simular Publicação (Dry-Run)</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-publish="real" data-piece-key="${esc(key)}">Publicar agora</button>
                     </div>
                   `
                       : `<div class="doc-save-status">Peça em estado final (${esc(stateLabel)}).</div>`
@@ -1446,11 +1501,13 @@
 
         if (!isDry) {
           const metaReady = Boolean(state.snapshot?.saude?.meta?.prontaParaPublicar)
+          const horaLabel = p.hora || 'agendar'
+          const contaLabel = p.conta || '@vinhedovirtual'
           openConfirm({
             title: `Publicar peça ${p.id} (${p.formato}) agora?`,
             description: metaReady
-              ? `Esta ação enviará a mídia e legenda para o Instagram (${p.conta || '@vinhedovirtual'}) via Meta Graph API imediatamente.`
-              : 'As credenciais da Meta Graph API ainda têm pendências. Ao confirmar, o painel tentará publicar e exibirá exatamente o que falta caso seja bloqueado.',
+              ? `Atenção: isto ignora o horário agendado (${horaLabel}) e publica imediatamente no ${contaLabel} agora.`
+              : `Atenção: isto ignora o horário agendado (${horaLabel}) e publica imediatamente no ${contaLabel} agora. As credenciais da Meta Graph API ainda têm pendências e o envio pode ser bloqueado.`,
             confirmLabel: 'Publicar agora',
             onConfirm: executePublish,
           })
@@ -1531,6 +1588,89 @@
       triggerBtn.disabled = pausada
       triggerBtn.title = pausada ? 'Retome a fábrica antes de acionar esta estação' : ''
     }
+
+    const conversaBadge = document.getElementById('drawer-conversa-badge')
+    if (conversaBadge) {
+      const openCount = Number(live.perguntasAbertas ?? state.drawerData?.estacao?.perguntasAbertas ?? 0)
+      conversaBadge.textContent = String(openCount)
+      conversaBadge.hidden = openCount <= 0
+    }
+  }
+
+  function getConversaDraft(stationId) {
+    if (!state.conversaDrafts.has(stationId)) {
+      state.conversaDrafts.set(stationId, {
+        mensagem: '',
+        anexoDataUrl: '',
+        anexoFileName: '',
+        anexoSlug: '',
+        anexoNome: '',
+      })
+    }
+    return state.conversaDrafts.get(stationId)
+  }
+
+  function buildConversaThreadHtml(mensagens) {
+    if (!mensagens || !mensagens.length) {
+      return `
+        <div class="empty-state-card">
+          <h3 class="empty-state-title">Nenhuma mensagem nesta estação</h3>
+          <p class="empty-state-desc">Quando o agente precisar confirmar um rótulo, pedir uma foto real de garrafa ou tirar alguma dúvida durante a produção, a pergunta aparecerá aqui.</p>
+        </div>
+      `
+    }
+
+    return `<ul class="chat-thread">${mensagens
+      .map((m) => {
+        const isAgent = m.autor === 'agente'
+        const isOpen = isAgent && m.status === 'aberta'
+        const roleLabel = isAgent ? 'Agente' : 'Você'
+        const metaParts = [formatTimeShort(m.criadoEm)]
+        if (m.dia) metaParts.push(m.dia)
+        if (m.pecaId) metaParts.push(`Peça ${m.pecaId}`)
+        return `
+          <li class="chat-msg ${isAgent ? 'is-agent' : 'is-user'} ${isOpen ? 'is-open-question' : ''}">
+            <div class="chat-msg-head">
+              <span class="chat-msg-author">${esc(roleLabel)}</span>
+              <span class="chat-msg-meta">${esc(metaParts.filter(Boolean).join(' · '))}</span>
+              ${isOpen ? '<span class="status-pill is-amber">Aguardando resposta</span>' : ''}
+            </div>
+            <p class="chat-msg-body">${esc(m.mensagem)}</p>
+          </li>
+        `
+      })
+      .join('')}</ul>`
+  }
+
+  async function syncActiveDrawerLive(stationId) {
+    if (!stationId || state.activeStationId !== stationId) return
+    try {
+      const data = await apiJson(`/api/agentes/${encodeURIComponent(stationId)}`)
+      if (state.activeStationId !== stationId) return
+      state.drawerData = data
+      if (data?.docs) {
+        for (const docType of ['prompt', 'skill', 'aprendizados']) {
+          const dKey = `${stationId}:${docType}`
+          if (!state.docDirty.get(dKey)) {
+            state.docDrafts.set(dKey, data.docs[docType] || '')
+          }
+        }
+      }
+      renderDrawerHeader()
+      if (state.drawerTab === 'logs') {
+        renderDrawer()
+      } else if (state.drawerTab === 'conversa') {
+        const threadEl = document.getElementById('conversa-thread')
+        if (threadEl) {
+          threadEl.innerHTML = buildConversaThreadHtml(data.mensagens || [])
+          threadEl.scrollTop = threadEl.scrollHeight
+        } else {
+          renderDrawer()
+        }
+      }
+    } catch {
+      // Silencioso em atualizações SSE em segundo plano
+    }
   }
 
   function renderDrawer() {
@@ -1598,6 +1738,196 @@
       return
     }
 
+    if (state.drawerTab === 'conversa') {
+      const stationId = state.activeStationId
+      const mensagens = state.drawerData?.mensagens || []
+      const openQuestion = [...mensagens].reverse().find((m) => m.autor === 'agente' && m.status === 'aberta')
+      const draft = getConversaDraft(stationId)
+      const vinhos = state.catalog?.vinhos || []
+      if (!state.catalog) refreshCatalog().catch(() => {})
+
+      const wineOptions = vinhos
+        .map((v) => {
+          const slug = v.slug || ''
+          const selected = slug && slug === draft.anexoSlug ? 'selected' : ''
+          const stockLabel = v.estoque != null ? ` (${v.estoque} un.)` : ''
+          return `<option value="${esc(slug)}" data-nome="${esc(v.nome)}" ${selected}>${esc(v.nome)}${esc(stockLabel)}</option>`
+        })
+        .join('')
+
+      body.innerHTML = `
+        <div class="conversa-wrap">
+          <div id="conversa-thread" class="conversa-thread">${buildConversaThreadHtml(mensagens)}</div>
+
+          <form id="conversa-reply-form" class="conversa-form" novalidate>
+            <div class="conversa-form-head">
+              <label class="decision-label" for="conversa-reply-textarea">${
+                openQuestion ? 'Responder à pergunta aberta do agente' : 'Enviar mensagem ou foto ao agente'
+              }</label>
+              ${openQuestion ? '<span class="status-pill is-amber">Pergunta aberta</span>' : ''}
+            </div>
+            <textarea
+              id="conversa-reply-textarea"
+              class="decision-textarea"
+              placeholder="Escreva sua resposta ou orientação para este agente..."
+            >${esc(draft.mensagem)}</textarea>
+            <div id="conversa-msg-error" class="field-error" hidden></div>
+
+            <div class="conversa-attach-box">
+              <div class="conversa-attach-row">
+                <label class="conversa-attach-field">
+                  <span class="field-label-inline">Vincular garrafa do catálogo (opcional)</span>
+                  <select id="conversa-wine-select" class="select-input conversa-wine-select">
+                    <option value="">Selecionar vinho (se for anexar foto)...</option>
+                    ${wineOptions}
+                  </select>
+                </label>
+                <div class="conversa-file-field">
+                  <span class="field-label-inline">Anexar foto real da garrafa (PNG/JPG)</span>
+                  <input id="conversa-file-input" type="file" accept="image/png,image/jpeg" class="file-input-compact">
+                </div>
+              </div>
+              ${
+                draft.anexoDataUrl
+                  ? `
+                <div class="conversa-attach-preview">
+                  <img src="${esc(draft.anexoDataUrl)}" alt="Prévia da garrafa anexada">
+                  <div class="conversa-attach-meta">
+                    <strong>${esc(draft.anexoFileName || 'Imagem anexada')}</strong>
+                    <span>${esc(draft.anexoNome || draft.anexoSlug || 'Selecione o vinho acima para salvar no acervo')}</span>
+                  </div>
+                  <button type="button" id="btn-clear-conversa-file" class="btn btn-ghost btn-sm">Remover anexo</button>
+                </div>
+              `
+                  : ''
+              }
+              <div id="conversa-attach-error" class="field-error" hidden></div>
+            </div>
+
+            <div class="conversa-form-actions">
+              <button type="submit" id="btn-send-reply" class="btn btn-primary">
+                <span class="btn-label">Enviar resposta ao agente</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      `
+
+      const threadEl = document.getElementById('conversa-thread')
+      if (threadEl) threadEl.scrollTop = threadEl.scrollHeight
+
+      const msgTa = document.getElementById('conversa-reply-textarea')
+      const msgErr = document.getElementById('conversa-msg-error')
+      const wineSelect = document.getElementById('conversa-wine-select')
+      const fileInput = document.getElementById('conversa-file-input')
+      const attachErr = document.getElementById('conversa-attach-error')
+      const clearFileBtn = document.getElementById('btn-clear-conversa-file')
+      const replyForm = document.getElementById('conversa-reply-form')
+      const sendBtn = document.getElementById('btn-send-reply')
+
+      if (msgTa) {
+        msgTa.addEventListener('input', () => {
+          draft.mensagem = msgTa.value
+          if (msgErr) msgErr.hidden = true
+        })
+      }
+
+      if (wineSelect) {
+        wineSelect.addEventListener('change', () => {
+          const opt = wineSelect.options[wineSelect.selectedIndex]
+          draft.anexoSlug = wineSelect.value
+          draft.anexoNome = opt ? opt.dataset.nome || opt.textContent : ''
+          if (attachErr) attachErr.hidden = true
+        })
+      }
+
+      if (fileInput) {
+        fileInput.addEventListener('change', async () => {
+          const file = fileInput.files && fileInput.files[0]
+          if (!file) return
+          if (!['image/png', 'image/jpeg'].includes(file.type)) {
+            if (attachErr) {
+              attachErr.textContent = 'Selecione uma imagem PNG ou JPG válida.'
+              attachErr.hidden = false
+            }
+            fileInput.value = ''
+            return
+          }
+          try {
+            draft.anexoDataUrl = await readFileAsDataUrl(file)
+            draft.anexoFileName = file.name
+            if (attachErr) attachErr.hidden = true
+            renderDrawer()
+          } catch (err) {
+            if (attachErr) {
+              attachErr.textContent = err.message
+              attachErr.hidden = false
+            }
+          }
+        })
+      }
+
+      if (clearFileBtn) {
+        clearFileBtn.addEventListener('click', () => {
+          draft.anexoDataUrl = ''
+          draft.anexoFileName = ''
+          renderDrawer()
+        })
+      }
+
+      if (replyForm) {
+        replyForm.addEventListener('submit', async (ev) => {
+          ev.preventDefault()
+          const mensagem = (draft.mensagem || '').trim()
+          if (!mensagem) {
+            if (msgErr) {
+              msgErr.textContent = 'Escreva sua resposta antes de enviar ao agente.'
+              msgErr.hidden = false
+            }
+            if (msgTa) msgTa.focus()
+            return
+          }
+          if (draft.anexoDataUrl && !draft.anexoSlug) {
+            if (attachErr) {
+              attachErr.textContent = 'Escolha o vinho do catálogo correspondente à foto anexada.'
+              attachErr.hidden = false
+            }
+            if (wineSelect) wineSelect.focus()
+            return
+          }
+
+          setBusy(sendBtn, true, 'Enviando...')
+          try {
+            const res = await apiJson(`/api/agentes/${encodeURIComponent(stationId)}/responder`, {
+              method: 'POST',
+              body: JSON.stringify({
+                token: state.token,
+                mensagem,
+                questionId: openQuestion?.id || undefined,
+                anexoDataUrl: draft.anexoDataUrl || undefined,
+                anexoSlug: draft.anexoSlug || undefined,
+                anexoNome: draft.anexoNome || undefined,
+              }),
+            })
+            if (state.drawerData) {
+              state.drawerData.mensagens = res.mensagens || []
+            }
+            const hadAttachment = Boolean(draft.anexoDataUrl)
+            state.conversaDrafts.delete(stationId)
+            showToast('Resposta enviada ao agente!', 'success')
+            await refreshSnapshot()
+            if (hadAttachment) refreshCatalog().catch(() => {})
+            renderDrawer()
+          } catch (err) {
+            showBanner(err.message, 'error')
+          } finally {
+            setBusy(sendBtn, false)
+          }
+        })
+      }
+      return
+    }
+
     // Editor tabs: prompt | skill | aprendizados
     const docType = state.drawerTab
     const docLabels = {
@@ -1659,6 +1989,289 @@
         }
       })
     }
+  }
+
+  // ---------------- Acervo de Garrafas Modal ----------------
+  function openAcervoModal() {
+    const backdrop = document.getElementById('acervo-backdrop')
+    if (!backdrop) return
+    state.acervoOpen = true
+    backdrop.hidden = false
+    const searchInput = document.getElementById('acervo-search')
+    if (searchInput) {
+      searchInput.value = state.acervoSearch || ''
+      searchInput.focus()
+    }
+    renderAcervoModal()
+    loadAcervo()
+  }
+
+  function closeAcervoModal() {
+    state.acervoOpen = false
+    const backdrop = document.getElementById('acervo-backdrop')
+    if (backdrop) backdrop.hidden = true
+  }
+
+  async function loadAcervo() {
+    state.acervoLoading = true
+    state.acervoError = ''
+    renderAcervoModal()
+    try {
+      const data = await apiJson('/api/acervo/garrafas')
+      state.acervoData = data
+      state.acervoLoading = false
+      renderAcervoModal()
+    } catch (err) {
+      state.acervoLoading = false
+      state.acervoError = err.message || 'Não foi possível carregar o acervo de garrafas.'
+      renderAcervoModal()
+    }
+  }
+
+  function renderAcervoModal() {
+    if (!state.acervoOpen) return
+    const summaryEl = document.getElementById('acervo-summary')
+    const bodyEl = document.getElementById('acervo-body')
+    const btnAll = document.getElementById('btn-acervo-filter-all')
+    const btnMissing = document.getElementById('btn-acervo-filter-missing')
+
+    if (btnAll && btnMissing) {
+      const isMissing = state.acervoFilter === 'missing'
+      btnAll.classList.toggle('is-active', !isMissing)
+      btnAll.setAttribute('aria-pressed', !isMissing ? 'true' : 'false')
+      btnMissing.classList.toggle('is-active', isMissing)
+      btnMissing.setAttribute('aria-pressed', isMissing ? 'true' : 'false')
+    }
+
+    if (summaryEl) {
+      if (state.acervoData) {
+        const comFoto = Number(state.acervoData.comFoto) || 0
+        const total = Number(state.acervoData.total) || 0
+        summaryEl.textContent = `${comFoto} com foto real / ${total} vinhos ativos`
+      } else if (state.acervoLoading) {
+        summaryEl.textContent = 'Sincronizando fotos locais e catálogo...'
+      } else {
+        summaryEl.textContent = 'Acervo local de referências visuais'
+      }
+    }
+
+    if (!bodyEl) return
+
+    if (state.acervoLoading && !state.acervoData) {
+      bodyEl.innerHTML = '<div class="empty-state-card"><p class="empty-state-desc">Carregando vinhos e fotos do acervo...</p></div>'
+      return
+    }
+
+    if (state.acervoError) {
+      bodyEl.innerHTML = `
+        <div class="empty-state-card">
+          <h3 class="empty-state-title">Falha ao carregar acervo</h3>
+          <p class="empty-state-desc">${esc(state.acervoError)}</p>
+          <button type="button" id="btn-retry-acervo" class="btn btn-primary">Tentar novamente</button>
+        </div>
+      `
+      const retry = document.getElementById('btn-retry-acervo')
+      if (retry) retry.addEventListener('click', loadAcervo)
+      return
+    }
+
+    const allItems = Array.isArray(state.acervoData?.itens) ? state.acervoData.itens : []
+    if (!allItems.length) {
+      bodyEl.innerHTML = `
+        <div class="empty-state-card">
+          <h3 class="empty-state-title">Nenhum vinho ativo encontrado</h3>
+          <p class="empty-state-desc">Verifique a conexão com o catálogo no Supabase para listar os rótulos disponíveis.</p>
+        </div>
+      `
+      return
+    }
+
+    const term = String(state.acervoSearch || '').trim().toLowerCase()
+    const filtered = allItems.filter((item) => {
+      if (state.acervoFilter === 'missing' && item.temFotoLocal) return false
+      if (!term) return true
+      const hay = `${item.nome || ''} ${item.slug || ''} ${item.uva || ''} ${item.tipo_vinho || ''}`.toLowerCase()
+      return hay.includes(term)
+    })
+
+    if (!filtered.length) {
+      bodyEl.innerHTML = `
+        <div class="empty-state-card">
+          <h3 class="empty-state-title">Nenhum vinho corresponde ao filtro</h3>
+          <p class="empty-state-desc">Ajuste a busca ou volte para todos os vinhos do catálogo.</p>
+          <button type="button" id="btn-clear-acervo-filters" class="btn btn-secondary">Limpar filtros</button>
+        </div>
+      `
+      const clearBtn = document.getElementById('btn-clear-acervo-filters')
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          state.acervoSearch = ''
+          state.acervoFilter = 'all'
+          const searchInput = document.getElementById('acervo-search')
+          if (searchInput) searchInput.value = ''
+          renderAcervoModal()
+        })
+      }
+      return
+    }
+
+    bodyEl.innerHTML = `<div class="acervo-grid">${filtered
+      .map((item) => {
+        const slug = item.slug
+        const urlDraft = state.acervoUrlDrafts.get(slug) || ''
+        const imgSrc = item.temFotoLocal ? item.previewUrl || `/acervo/garrafas/${encodeURIComponent(slug)}` : ''
+        const details = [item.tipo_vinho, item.uva].filter(Boolean).join(' · ') || 'Rótulo do catálogo'
+        const stockText = item.estoque != null ? `${item.estoque} em estoque` : 'Estoque N/D'
+        return `
+          <article class="acervo-item" data-acervo-slug="${esc(slug)}">
+            <div class="acervo-thumb">
+              ${
+                imgSrc
+                  ? `<img class="acervo-thumb-img" src="${esc(imgSrc)}" alt="Garrafa de ${esc(item.nome)}" loading="lazy" decoding="async">`
+                  : '<div class="acervo-thumb-empty">Sem foto</div>'
+              }
+            </div>
+            <div class="acervo-item-main">
+              <div class="acervo-item-head">
+                <strong class="acervo-item-name" title="${esc(item.nome)}">${esc(item.nome)}</strong>
+                <span class="status-pill ${item.temFotoLocal ? 'is-green' : 'is-amber'}">${item.temFotoLocal ? 'Foto real' : 'Sem foto'}</span>
+              </div>
+              <div class="acervo-item-meta">${esc(stockText)} · ${esc(details)}</div>
+              <div class="acervo-item-actions">
+                <input type="file" accept="image/png,image/jpeg" class="acervo-file-input" data-acervo-file="${esc(slug)}" hidden>
+                <button type="button" class="btn btn-secondary btn-sm" data-acervo-pick="${esc(slug)}">
+                  <span class="btn-label">Enviar foto (PNG/JPG)</span>
+                </button>
+                <div class="acervo-url-row">
+                  <input
+                    type="url"
+                    class="text-input acervo-url-input"
+                    data-acervo-url="${esc(slug)}"
+                    value="${esc(urlDraft)}"
+                    placeholder="Colar URL oficial (Vivino/vinícola)..."
+                    aria-label="URL oficial da garrafa ${esc(item.nome)}"
+                  >
+                  <button type="button" class="btn btn-primary btn-sm" data-acervo-download="${esc(slug)}">
+                    <span class="btn-label">Baixar</span>
+                  </button>
+                </div>
+              </div>
+              <div class="field-error" data-acervo-error="${esc(slug)}" hidden></div>
+            </div>
+          </article>
+        `
+      })
+      .join('')}</div>`
+
+    const bySlug = new Map(filtered.map((i) => [i.slug, i]))
+
+    bodyEl.querySelectorAll('.acervo-thumb-img').forEach((img) => {
+      img.addEventListener('error', () => {
+        const box = img.parentElement
+        if (box) box.innerHTML = '<div class="acervo-thumb-empty">Sem foto</div>'
+      })
+    })
+
+    bodyEl.querySelectorAll('[data-acervo-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slug = btn.dataset.acervoPick
+        const fileInput = bodyEl.querySelector(`[data-acervo-file="${CSS.escape(slug)}"]`)
+        if (fileInput) fileInput.click()
+      })
+    })
+
+    bodyEl.querySelectorAll('[data-acervo-file]').forEach((input) => {
+      input.addEventListener('change', async () => {
+        const slug = input.dataset.acervoFile
+        const item = bySlug.get(slug)
+        const file = input.files && input.files[0]
+        if (!item || !file) return
+        const errEl = bodyEl.querySelector(`[data-acervo-error="${CSS.escape(slug)}"]`)
+        if (!['image/png', 'image/jpeg'].includes(file.type)) {
+          if (errEl) {
+            errEl.textContent = 'Envie um arquivo PNG ou JPG válido.'
+            errEl.hidden = false
+          }
+          input.value = ''
+          return
+        }
+        const pickBtn = bodyEl.querySelector(`[data-acervo-pick="${CSS.escape(slug)}"]`)
+        if (errEl) errEl.hidden = true
+        setBusy(pickBtn, true, 'Enviando...')
+        try {
+          const dataUrl = await readFileAsDataUrl(file)
+          await apiJson('/api/acervo/garrafas', {
+            method: 'POST',
+            body: JSON.stringify({
+              token: state.token,
+              slug: item.slug,
+              nome: item.nome,
+              dataUrl,
+            }),
+          })
+          showToast(`Foto de ${item.nome} salva no acervo!`, 'success')
+          await loadAcervo()
+          refreshCatalog().catch(() => {})
+        } catch (err) {
+          if (errEl) {
+            errEl.textContent = err.message
+            errEl.hidden = false
+          }
+        } finally {
+          setBusy(pickBtn, false)
+        }
+      })
+    })
+
+    bodyEl.querySelectorAll('[data-acervo-url]').forEach((urlInput) => {
+      urlInput.addEventListener('input', () => {
+        const slug = urlInput.dataset.acervoUrl
+        state.acervoUrlDrafts.set(slug, urlInput.value)
+        const errEl = bodyEl.querySelector(`[data-acervo-error="${CSS.escape(slug)}"]`)
+        if (errEl) errEl.hidden = true
+      })
+    })
+
+    bodyEl.querySelectorAll('[data-acervo-download]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.acervoDownload
+        const item = bySlug.get(slug)
+        if (!item) return
+        const url = String(state.acervoUrlDrafts.get(slug) || '').trim()
+        const errEl = bodyEl.querySelector(`[data-acervo-error="${CSS.escape(slug)}"]`)
+        if (!url) {
+          if (errEl) {
+            errEl.textContent = 'Cole a URL oficial da garrafa antes de baixar.'
+            errEl.hidden = false
+          }
+          return
+        }
+        if (errEl) errEl.hidden = true
+        setBusy(btn, true, 'Baixando...')
+        try {
+          await apiJson('/api/acervo/garrafas', {
+            method: 'POST',
+            body: JSON.stringify({
+              token: state.token,
+              slug: item.slug,
+              nome: item.nome,
+              url,
+            }),
+          })
+          state.acervoUrlDrafts.delete(slug)
+          showToast(`Foto oficial de ${item.nome} baixada para o acervo!`, 'success')
+          await loadAcervo()
+          refreshCatalog().catch(() => {})
+        } catch (err) {
+          if (errEl) {
+            errEl.textContent = err.message
+            errEl.hidden = false
+          }
+        } finally {
+          setBusy(btn, false)
+        }
+      })
+    })
   }
 
   // ---------------- Data & SSE Sync ----------------
@@ -1770,6 +2383,35 @@
         return
       }
 
+      if (msg.tipo === 'sync' && msg.snapshot) {
+        const prevLotDay = state.snapshot?.lote?.diaAtual || null
+        state.snapshot = msg.snapshot
+        const lotChanged = (msg.snapshot?.lote?.diaAtual || null) !== prevLotDay
+        syncWeekDayFromSnapshot(msg.snapshot, lotChanged && !state.weekDayManuallySelected)
+        renderTopbar()
+        renderStudioAndConveyor()
+        renderWeeklyStrip()
+        renderPieces()
+        if (state.activeStationId) {
+          syncActiveDrawerLive(state.activeStationId)
+        }
+        return
+      }
+
+      if (msg.tipo === 'pergunta' || msg.tipo === 'resposta') {
+        scheduleRefresh()
+        if (state.activeStationId && (!msg.estacao || state.activeStationId === msg.estacao)) {
+          syncActiveDrawerLive(state.activeStationId)
+        }
+        return
+      }
+
+      if (msg.tipo === 'acervo') {
+        refreshCatalog().catch(() => {})
+        if (state.acervoOpen) loadAcervo()
+        return
+      }
+
       if (msg.tipo === 'estacao') {
         const list = state.snapshot?.estacoes || []
         const idx = list.findIndex((s) => s.id === msg.estacao)
@@ -1846,14 +2488,24 @@
         body: JSON.stringify({
           token: state.token,
           acao: 'produzir-lote',
-          dia: state.snapshot?.lote?.diaAtual || undefined,
         }),
       })
-      showToast(`Produção disparada (modelo ${res.dispatch?.model || 'flash'}). Acompanhe no estúdio acima.`, 'success')
+      showToast(`Produção disparada para ${res.diaAlvo || 'o próximo lote'} (modelo ${res.dispatch?.model || 'flash'}). Acompanhe no estúdio acima.`, 'success')
+      refreshSnapshot().catch(() => {})
     } catch (err) {
-      showBanner(err.message, 'error')
+      if (err.status === 409) {
+        if (err.data?.lock) {
+          state.snapshot.producaoAtiva = err.data.lock
+        }
+        showToast(err.message, 'error')
+        showBanner(err.message, 'warning')
+      } else {
+        showBanner(err.message, 'error')
+      }
     } finally {
       setBusy(btn, false)
+      renderTopbar()
+      renderPieces()
     }
   }
 
@@ -1921,6 +2573,33 @@
       btnProduce.addEventListener('click', () => triggerProduceLot(btnProduce))
     }
 
+    const btnOpenAcervo = document.getElementById('btn-open-acervo')
+    if (btnOpenAcervo) {
+      btnOpenAcervo.addEventListener('click', openAcervoModal)
+    }
+
+    const btnCloseAcervo = document.getElementById('btn-close-acervo')
+    const acervoBackdrop = document.getElementById('acervo-backdrop')
+    const acervoSearch = document.getElementById('acervo-search')
+    if (btnCloseAcervo) btnCloseAcervo.addEventListener('click', closeAcervoModal)
+    if (acervoBackdrop) {
+      acervoBackdrop.addEventListener('click', (ev) => {
+        if (ev.target === acervoBackdrop) closeAcervoModal()
+      })
+    }
+    if (acervoSearch) {
+      acervoSearch.addEventListener('input', () => {
+        state.acervoSearch = acervoSearch.value
+        renderAcervoModal()
+      })
+    }
+    document.querySelectorAll('[data-acervo-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.acervoFilter = btn.dataset.acervoFilter || 'all'
+        renderAcervoModal()
+      })
+    })
+
     const toggleHealth = () => {
       state.healthOpen = !state.healthOpen
       renderTopbar()
@@ -1982,6 +2661,10 @@
       const modal = document.getElementById('confirm-backdrop')
       if (modal && !modal.hidden) {
         closeConfirm()
+        return
+      }
+      if (state.acervoOpen) {
+        closeAcervoModal()
         return
       }
       if (state.activeStationId) closeInspector()

@@ -2,14 +2,24 @@
 
 ## Comandos Úteis
 ```bash
-# 1. Atualizar status na bancada
+# 1. Atualizar status na bancada nos marcos (15%, 40%, 75%, 100%)
 node painel.cjs estacao 01-pauta trabalhando "Lendo catálogo e histórico" --dia=AAAA-MM-DD --progresso=15
+node painel.cjs estacao 01-pauta trabalhando "Validando referência oficial da garrafa" --dia=AAAA-MM-DD --progresso=40
+node painel.cjs estacao 01-pauta trabalhando "Fechando pauta e legendas" --dia=AAAA-MM-DD --progresso=75
+node painel.cjs estacao 01-pauta ocioso "Pauta pronta para produção" --dia=AAAA-MM-DD --progresso=100
 
 # 2. Listar catálogo vivo (Supabase vinhos + acervo/garrafas)
 node painel.cjs catalogo
 
-# 3. Ver fila atual para evitar colisões de horário/peça
+# 3. Se temFotoLocal === false, baixar referência oficial encontrada via search_web e conferir com read_file
+node painel.cjs salvar-referencia <slug> "<https-url>" --nome="<Nome>" --fonte="<url>"
+
+# 4. Ver fila atual para evitar colisões de horário/peça
 node painel.cjs fila AAAA-MM-DD
+
+# 5. Perguntar no estúdio (http://127.0.0.1:8097) se faltar confirmação/foto real e liberar lock ao encerrar
+node painel.cjs perguntar 01-pauta "<pergunta>" --dia=AAAA-MM-DD
+node painel.cjs lock liberar
 ```
 
 ## Critérios de Seleção Editorial
@@ -34,8 +44,9 @@ node painel.cjs fila AAAA-MM-DD
   - Como a Graph API (`media_type=STORIES`) **não cria stickers interativos** (enquete, caixa de perguntas ou link clicável) e **não exibe `caption`**, pautar 100% da mensagem e do CTA dentro da imagem (na zona segura), usando CTAs compatíveis com automação (ex.: *"Responda no Direct"* ou *"Chame no link da bio"*). Nunca pautar *"conte na enquete abaixo"*, promessas de adesivos clicáveis nem instruções manuais em `<ID>-legenda.txt` (que deve conter apenas a transcrição limpa da imagem + `18+ · Beba com moderação.`).
 
 ## Checklist de Passagem para `02-fotografia-carrossel`
+- [ ] Dia-alvo definido automaticamente (próximo dia futuro sem lote / amanhã, ou dia pedido no JSON) sem perguntas triviais de data no chat?
 - [ ] Dia da semana confere com a matriz semanal?
-- [ ] Vinho conferido em `node painel.cjs catalogo` e validado no Google/produtor?
+- [ ] Vinho conferido em `node painel.cjs catalogo` (`temFotoLocal` verificado; se era `false`, foto oficial baixada via `salvar-referencia` a partir de `vivino.com`, vinícola ou importadora confiável e inspecionada com `read_file`) e validado no produtor?
 - [ ] Nenhuma repetição de vinho, abertura, cenário ou fórmula nos últimos 7 dias?
 - [ ] Horários definidos no fuso `America/Campo_Grande` sem colisão com peças existentes?
 - [ ] Nenhuma informação inventada (preço, safra, estoque, depoimento)?

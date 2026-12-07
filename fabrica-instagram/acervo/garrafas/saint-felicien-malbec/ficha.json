@@ -1,5 +1,5 @@
 {
-  "nome": "Saint Felicien Malbec",
+  "nome": "SAINT FELICIEN MALBEC",
   "slug": "saint-felicien-malbec",
   "produtor": "Bodega Catena Zapata",
   "pais": "Argentina",
@@ -8,8 +8,11 @@
   "uva": "100% Malbec",
   "visual_rotulo": "Garrafa Bordeaux escura de ombros altos, rótulo creme texturizado clássico com título SAINT FELICIEN em serifada tradicional, subtítulo Malbec e assinatura Catena Zapata.",
   "fontes": [
+    "https://www.vivino.com/wines/catena-zapata-saint-felicien-malbec",
+    "https://images.vivino.com/thumbs/2kxMjhGlTM6AHXiEdevxrg_pb_x600.png",
     "https://www.catenazapata.com",
     "https://www.mistral.com.br"
   ],
-  "atualizadoEm": "2026-12-04"
+  "atualizadoEm": "2026-12-06",
+  "dimensoes": "158x600"
 }

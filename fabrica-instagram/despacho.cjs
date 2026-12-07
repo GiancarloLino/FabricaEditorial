@@ -6,9 +6,11 @@ const { promisify } = require('node:util')
 
 const { localDateTime, CLOCK_PATTERN } = require('./lib/lotes.cjs')
 const { publicarNoInstagram } = require('./lib/publicador.cjs')
+const { getConfig, setConfig } = require('./lib/db.cjs')
 
 const executar = promisify(execFile)
 const DEFAULT_AGENTAPI = path.join(os.homedir(), '.gemini', 'antigravity', 'bin', 'agentapi.bat')
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i
 
 function resolveAgentApi() {
   return process.env.FABRICA_AGENTAPI_PATH || DEFAULT_AGENTAPI
@@ -23,35 +25,84 @@ function gravarTarefa(rootDir, tipo, payload) {
   return file
 }
 
-async function dispararAntigravity({ rootDir, tipo, titulo, payload, model }) {
+async function runAgentApi(rootDir, args) {
   const agentapi = resolveAgentApi()
   if (!fs.existsSync(agentapi)) {
     throw new Error('agentapi.bat não encontrado em: ' + agentapi)
   }
-  const tarefaPath = gravarTarefa(rootDir, tipo, payload)
-  const chosenModel = model || process.env.FABRICA_ANTIGRAVITY_MODEL || 'flash'
-  const cleanTitle = String(titulo || 'Fabrica Vinhedo').replace(/["\r\n]/g, ' ').slice(0, 80)
-  const prompt = `Execute a tarefa da Fabrica Editorial Vinhedo Virtual descrita em ${tarefaPath}. Leia os arquivos de fabrica-instagram/agentes/ correspondentes, atualize as estacoes em tempo real via painel.cjs estacao e siga rigorosamente OPERACAO.md.`
-
-  const args = [
-    '/c',
-    agentapi,
-    'new-conversation',
-    `--model=${chosenModel}`,
-    `--title=${cleanTitle}`,
-    prompt,
-  ]
-  const { stdout, stderr } = await executar('cmd.exe', args, {
+  const { stdout, stderr } = await executar('cmd.exe', ['/c', agentapi, ...args], {
     cwd: rootDir,
     windowsHide: true,
     timeout: 45000,
   })
+  return { stdout: (stdout || '').trim(), stderr: (stderr || '').trim() }
+}
+
+async function dispararAntigravity({ db, rootDir, tipo, titulo, payload, model, conversationId, promptOverride }) {
+  const tarefaPath = gravarTarefa(rootDir, tipo, payload)
+  const chosenModel = model || process.env.FABRICA_ANTIGRAVITY_MODEL || 'flash'
+  const cleanTitle = String(titulo || 'Fabrica Vinhedo').replace(/["\r\n]/g, ' ').slice(0, 80)
+  const prompt =
+    promptOverride ||
+    `Execute a tarefa da Fabrica Editorial Vinhedo Virtual descrita em ${tarefaPath}. Leia os arquivos de fabrica-instagram/agentes/ correspondentes, atualize as estacoes em tempo real via painel.cjs estacao (--progresso), use somente referencias reais de garrafas (salvar-referencia), libere a trava via painel.cjs lock liberar ao final e siga rigorosamente OPERACAO.md.`
+
+  const savedId = db ? (getConfig(db).fabrica_conversation_id || '').trim() : ''
+  const targetId = String(conversationId || savedId || '').trim()
+
+  if (targetId) {
+    try {
+      const sent = await runAgentApi(rootDir, [
+        'send-message',
+        `--title=${cleanTitle}`,
+        targetId,
+        prompt,
+      ])
+      return {
+        modo: 'send-message',
+        conversationId: targetId,
+        tarefaPath,
+        model: chosenModel,
+        ...sent,
+      }
+    } catch {
+      // Conversa antiga pode ter sido removida: cai para new-conversation abaixo
+    }
+  }
+
+  const created = await runAgentApi(rootDir, [
+    'new-conversation',
+    `--model=${chosenModel}`,
+    `--title=${cleanTitle}`,
+    prompt,
+  ])
+  const match = UUID_RE.exec(created.stdout + '\n' + created.stderr)
+  const newId = match ? match[0] : ''
+  if (newId && db) {
+    try {
+      setConfig(db, 'fabrica_conversation_id', newId)
+    } catch {}
+  }
   return {
+    modo: 'new-conversation',
+    conversationId: newId || null,
     tarefaPath,
     model: chosenModel,
-    stdout: (stdout || '').trim(),
-    stderr: (stderr || '').trim(),
+    ...created,
   }
+}
+
+async function enviarRespostaAoAgente({ db, rootDir, estacao, mensagem, conversationId, dia, pecaId, anexoPath }) {
+  const extraFoto = anexoPath ? ` Foto de referencia salva em: ${anexoPath}.` : ''
+  const prompt = `O proprietario respondeu no painel da Fabrica Editorial para a estacao ${estacao}${dia ? ` (lote ${dia}${pecaId ? ' peca ' + pecaId : ''})` : ''}: "${mensagem}".${extraFoto} Retome a execucao desta etapa imediatamente atualizando o progresso via node painel.cjs estacao ${estacao} ...`
+  return dispararAntigravity({
+    db,
+    rootDir,
+    tipo: `resposta-${estacao}`,
+    titulo: `Vinhedo · Resposta para ${estacao}`,
+    payload: { acao: 'resposta_usuario', estacao, dia, pecaId, mensagem, anexoPath: anexoPath || null },
+    conversationId,
+    promptOverride: prompt,
+  })
 }
 
 function isDueNow(item, clock) {
@@ -226,6 +277,7 @@ function acompanhar(db, getItem, opts = {}) {
 module.exports = {
   acompanhar,
   dispararAntigravity,
+  enviarRespostaAoAgente,
   getNextScheduledSummary,
   gravarTarefa,
   isDueNow,

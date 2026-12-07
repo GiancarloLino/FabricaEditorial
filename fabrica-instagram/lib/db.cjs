@@ -15,6 +15,7 @@ const DEFAULT_CONFIG = {
   pausada: 'false',
   horario_producao: '20:00',
   conta: '@vinhedovirtual',
+  fabrica_conversation_id: '',
 }
 
 function resolveDbPath(rootDir) {
@@ -94,6 +95,26 @@ function openDb(rootDir) {
       fonte TEXT,
       criadoEm TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS producao_lock (
+      chave TEXT PRIMARY KEY,
+      dia TEXT NOT NULL,
+      origem TEXT NOT NULL,
+      iniciadoEm TEXT NOT NULL,
+      expiraEm INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mensagens_agentes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      estacao TEXT NOT NULL,
+      autor TEXT NOT NULL,
+      mensagem TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'aberta',
+      dia TEXT,
+      pecaId TEXT,
+      conversationId TEXT,
+      respostaId INTEGER,
+      criadoEm TEXT NOT NULL,
+      respondidoEm TEXT
+    );
   `)
 
   // Migração suave para bancos criados antes das colunas de QA em acompanhamento
@@ -151,11 +172,72 @@ function setConfig(db, chave, valor) {
   return getConfig(db)
 }
 
+function getProductionLock(db) {
+  const nowSec = Math.floor(Date.now() / 1000)
+  db.prepare('DELETE FROM producao_lock WHERE expiraEm <= ?').run(nowSec)
+  return db.prepare('SELECT chave, dia, origem, iniciadoEm, expiraEm FROM producao_lock WHERE chave=?').get('lote') || null
+}
+
+function acquireProductionLock(db, { dia, origem = 'painel', ttlSec = 900 } = {}) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const nowSec = Math.floor(Date.now() / 1000)
+    db.prepare('DELETE FROM producao_lock WHERE expiraEm <= ?').run(nowSec)
+    const active = db.prepare('SELECT chave, dia, origem, iniciadoEm, expiraEm FROM producao_lock WHERE chave=?').get('lote')
+    if (active) {
+      db.exec('COMMIT')
+      return { ok: false, active }
+    }
+    const iniciadoEm = new Date().toISOString()
+    const expiraEm = nowSec + Math.max(60, Number(ttlSec) || 900)
+    db.prepare('INSERT INTO producao_lock (chave, dia, origem, iniciadoEm, expiraEm) VALUES (?, ?, ?, ?, ?)').run(
+      'lote',
+      String(dia || ''),
+      String(origem || 'painel').slice(0, 80),
+      iniciadoEm,
+      expiraEm
+    )
+    db.exec('COMMIT')
+    return { ok: true, active: { chave: 'lote', dia: String(dia || ''), origem, iniciadoEm, expiraEm } }
+  } catch (err) {
+    try { db.exec('ROLLBACK') } catch {}
+    throw err
+  }
+}
+
+function releaseProductionLock(db) {
+  db.prepare('DELETE FROM producao_lock WHERE chave=?').run('lote')
+  return { ok: true }
+}
+
+function computeDbWatermark(db) {
+  const st = db.prepare('SELECT COUNT(*) AS n, MAX(atualizadoEm) AS t FROM atividade_agentes').get()
+  const lg = db.prepare('SELECT COUNT(*) AS n, MAX(id) AS m FROM execucoes_log').get()
+  const fl = db.prepare("SELECT COUNT(*) AS n, GROUP_CONCAT(dia || ':' || id || ':' || estado || ':' || versao) AS g FROM fila").get()
+  const ac = db.prepare("SELECT COUNT(*) AS n, MAX(COALESCE(qaAtualizadoEm, confirmadoEm, agendadoEm, '')) AS t FROM acompanhamento").get()
+  const ms = db.prepare("SELECT COUNT(*) AS n, MAX(id) AS m, SUM(CASE WHEN status='aberta' THEN 1 ELSE 0 END) AS a FROM mensagens_agentes").get()
+  const cf = db.prepare('SELECT COUNT(*) AS n, MAX(atualizadoEm) AS t FROM config_fabrica').get()
+  const lk = db.prepare('SELECT COUNT(*) AS n, MAX(expiraEm) AS e FROM producao_lock').get()
+  return [
+    st?.n, st?.t,
+    lg?.n, lg?.m,
+    fl?.n, fl?.g,
+    ac?.n, ac?.t,
+    ms?.n, ms?.m, ms?.a,
+    cf?.n, cf?.t,
+    lk?.n, lk?.e,
+  ].join('|')
+}
+
 module.exports = {
   DEFAULT_CONFIG,
   DEFAULT_STATIONS,
+  acquireProductionLock,
+  computeDbWatermark,
   getConfig,
+  getProductionLock,
   openDb,
+  releaseProductionLock,
   resolveDbPath,
   setConfig,
 }

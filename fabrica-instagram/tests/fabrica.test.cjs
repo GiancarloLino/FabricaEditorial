@@ -9,17 +9,20 @@ const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vinhedo-fabrica-test-'))
 const tempDb = path.join(tempRoot, 'fabrica.sqlite')
 process.env.FABRICA_DB_PATH = tempDb
 
-const { openDb, getConfig, setConfig } = require('../lib/db.cjs')
+const { openDb, getConfig, setConfig, acquireProductionLock, releaseProductionLock, getProductionLock } = require('../lib/db.cjs')
 const {
   readAgentDocs,
   writeAgentDoc,
   updateStationActivity,
   getStationsState,
   getRecentLogs,
+  addAgentQuestion,
+  getStationMessages,
 } = require('../lib/agentes.cjs')
 const { getItem, changeState, recordQa, listItems } = require('../lib/lotes.cjs')
 const { renderBatch } = require('../lib/compositor.cjs')
 const { getIntegrationHealth, publicarNoInstagram, testarConexoes } = require('../lib/publicador.cjs')
+const { salvarReferenciaUpload, findReferenceImage, listarGarrafasComPreview } = require('../lib/garrafas.cjs')
 const { acompanhar } = require('../despacho.cjs')
 const { gradeSemanalParaData, slugifyWine } = require('../lib/catalogo.cjs')
 
@@ -309,5 +312,154 @@ describe('Fábrica Editorial Vinhedo Virtual — Testes Automatizados', () => {
       if (prevIg !== undefined) process.env.META_IG_USER_ID = prevIg
       if (prevTok !== undefined) process.env.META_ACCESS_TOKEN = prevTok
     }
+  })
+
+  it('monitor SQLite emite SSE sync cross-process automaticamente ao alterar estação', async () => {
+    const painel = require('../painel.cjs')
+    const server = painel.createAppServer(0, { watchIntervalMs: 120 })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+
+    const ctrl = new AbortController()
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/eventos`, { signal: ctrl.signal })
+      assert.equal(res.status, 200)
+      const reader = res.body.getReader()
+      const dec = new TextDecoder()
+
+      // Lê evento init
+      let buffer = ''
+      while (!buffer.includes('\n\n')) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        buffer += dec.decode(chunk.value, { stream: true })
+      }
+      assert.ok(buffer.includes('"tipo":"init"'))
+
+      // Simula processo externo escrevendo direto no mesmo SQLite (sem passar pelo bus do servidor)
+      const extDb = openDb(fabricaRoot)
+      try {
+        extDb
+          .prepare('INSERT OR REPLACE INTO atividade_agentes (estacao, status, tarefa, pecaAtual, diaAtual, progresso, atualizadoEm) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run('02-fotografia-carrossel', 'trabalhando', 'Progresso externo 77%', 'A', '2099-12-11', 77, new Date().toISOString())
+      } finally {
+        extDb.close()
+      }
+
+      const deadline = Date.now() + 2500
+      let syncEvent = ''
+      while (Date.now() < deadline && !syncEvent.includes('"tipo":"sync"')) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        syncEvent += dec.decode(chunk.value, { stream: true })
+      }
+      assert.ok(syncEvent.includes('"tipo":"sync"'), 'Deve emitir evento sync automaticamente')
+      assert.ok(syncEvent.includes('Progresso externo 77%'))
+    } finally {
+      ctrl.abort()
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('trava producao_lock bloqueia disparo concorrente (409) e escolhe próximo dia alvo', async () => {
+    const painel = require('../painel.cjs')
+    const nextDay = painel.resolveNextTargetDay(['2099-12-01', '21:00'])
+    assert.equal(nextDay, '2099-12-02')
+
+    releaseProductionLock(painel.db)
+    const server = painel.createAppServer(0, {
+      disparar: async () => ({ modo: 'mock', conversationId: 'conv-123' }),
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+
+    try {
+      const estado = await (await fetch(`http://127.0.0.1:${port}/api/estado`)).json()
+      const first = await fetch(`http://127.0.0.1:${port}/api/executar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` },
+        body: JSON.stringify({ token: estado.token, acao: 'produzir-lote' }),
+      })
+      assert.equal(first.status, 200)
+      assert.ok(getProductionLock(painel.db))
+
+      const second = await fetch(`http://127.0.0.1:${port}/api/executar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` },
+        body: JSON.stringify({ token: estado.token, acao: 'produzir-lote' }),
+      })
+      assert.equal(second.status, 409)
+    } finally {
+      releaseProductionLock(painel.db)
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('perguntas e respostas no bonequinho atualizam mensagens_agentes e reativam estação', async () => {
+    const painel = require('../painel.cjs')
+    const q = addAgentQuestion(painel.db, '01-pauta', {
+      mensagem: 'Qual vinho prefere para domingo?',
+      dia: '2099-12-12',
+      pecaId: 'A',
+    })
+    assert.equal(q.status, 'aberta')
+    const before = getStationsState(painel.db).find((s) => s.id === '01-pauta')
+    assert.equal(before.perguntasAbertas, 1)
+
+    let dispatchedPrompt = ''
+    const server = painel.createAppServer(0, {
+      enviarResposta: async (opts) => {
+        dispatchedPrompt = opts.mensagem
+        return { modo: 'send-message', conversationId: 'conv-unica' }
+      },
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+
+    try {
+      const estado = await (await fetch(`http://127.0.0.1:${port}/api/estado`)).json()
+      const res = await fetch(`http://127.0.0.1:${port}/api/agentes/01-pauta/responder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` },
+        body: JSON.stringify({ token: estado.token, mensagem: 'Use La Linda Rosé', questionId: q.id }),
+      })
+      assert.equal(res.status, 200)
+      const data = await res.json()
+      assert.equal(data.ok, true)
+      assert.equal(dispatchedPrompt, 'Use La Linda Rosé')
+
+      const after = getStationsState(painel.db).find((s) => s.id === '01-pauta')
+      assert.equal(after.perguntasAbertas, 0)
+      assert.equal(after.status, 'trabalhando')
+      const msgs = getStationMessages(painel.db, '01-pauta', 10)
+      assert.ok(msgs.some((m) => m.autor === 'usuario' && m.mensagem === 'Use La Linda Rosé'))
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('lib/garrafas.cjs valida upload PNG/JPEG, grava ficha e bloqueia slug/arquivo inválido', () => {
+    const fakeAcervoRoot = path.join(tempRoot, 'acervo-test')
+    const pngBase64 = fs.readFileSync(path.join(fabricaRoot, 'estudio.png')).subarray(0, 2048).toString('base64')
+    const saved = salvarReferenciaUpload(fakeAcervoRoot, {
+      slug: 'vinho-teste',
+      nome: 'Vinho Teste',
+      dataUrl: `data:image/png;base64,${pngBase64}`,
+    })
+    assert.equal(saved.ok, true)
+    assert.ok(findReferenceImage(fakeAcervoRoot, 'vinho-teste'))
+
+    const list = listarGarrafasComPreview(fakeAcervoRoot, [{ id: '1', nome: 'Vinho Teste', estoque: 5 }])
+    assert.equal(list[0].temFotoLocal, true)
+    assert.match(list[0].previewUrl, /^\/acervo\/garrafas\/vinho-teste/)
+
+    assert.throws(
+      () => salvarReferenciaUpload(fakeAcervoRoot, { slug: '../hack', dataUrl: `data:image/png;base64,${pngBase64}` }),
+      /Slug de garrafa inválido/
+    )
+    assert.throws(
+      () => salvarReferenciaUpload(fakeAcervoRoot, { slug: 'vinho-teste', dataUrl: 'data:image/png;base64,AAAA' }),
+      /Tamanho da imagem inválido|Arquivo inválido/
+    )
   })
 })

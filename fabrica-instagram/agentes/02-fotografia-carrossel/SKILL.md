@@ -2,12 +2,24 @@
 
 ## Comandos do Compositor e Painel
 ```bash
+# Reportar marcos obrigatórios (15%, 40%, 75%, 100%)
+node painel.cjs estacao 02-fotografia-carrossel trabalhando "Validando referência real da garrafa" --dia=AAAA-MM-DD --peca=A --progresso=15
+node painel.cjs estacao 02-fotografia-carrossel trabalhando "Gerando fotografias-base" --dia=AAAA-MM-DD --peca=A --progresso=40
+node painel.cjs estacao 02-fotografia-carrossel trabalhando "Compondo peças via compositor" --dia=AAAA-MM-DD --peca=A --progresso=75
+node painel.cjs estacao 02-fotografia-carrossel ocioso "Lote pronto para QA" --dia=AAAA-MM-DD --progresso=100
+
 # Compor peças JPEG a partir de um manifesto JSON
 node painel.cjs compor caminho/para/manifest.json
 
-# Reportar status da peça atual
-node painel.cjs estacao 02-fotografia-carrossel trabalhando "Compondo slide 3/5" --dia=AAAA-MM-DD --peca=A --progresso=60
+# Perguntar no estúdio (http://127.0.0.1:8097) se faltar referência real da garrafa e liberar lock ao encerrar
+node painel.cjs perguntar 02-fotografia-carrossel "<pergunta>" --dia=AAAA-MM-DD --peca=A
+node painel.cjs lock liberar
 ```
+
+## Regra Inegociável: Zero Garrafa Inventada
+- **Nunca** passar apenas prompt textual para gerar uma garrafa comercial com marca.
+- Sempre anexar/passar `acervo/garrafas/<slug>/referencia.*` ao `image-generator` (preservando formato da garrafa, cor do vidro, cápsula, brasão, fonte e rótulo frontal idênticos, em luz natural com sombra de contato real).
+- Sem referência local verificada: compor cena limpa de taça/mesa **sem garrafa inventada** ou acionar `node painel.cjs perguntar 02-fotografia-carrossel "..." --dia=AAAA-MM-DD --peca=A`.
 
 ## Regras de Composição e Variedade
 - **Não repetir o mesmo molde**: alternar entre foto cheia com rodapé tipográfico, faixa superior creme/bordô, card editorial limpo e enquadramento próximo de mesa/taça.
