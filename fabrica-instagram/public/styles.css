@@ -1127,7 +1127,8 @@ input:focus-visible {
   border-color: var(--color-burgundy);
 }
 
-.day-pill.is-lot {
+.day-pill.is-lot,
+.day-pill.is-has-lot {
   border-color: var(--color-gold);
   background-color: var(--color-gold-soft);
 }
@@ -1186,6 +1187,11 @@ input:focus-visible {
 
 .day-pill-badge.is-today.is-lot {
   background-color: var(--color-burgundy);
+  color: var(--color-on-dark);
+}
+
+.day-pill-badge.is-pending {
+  background-color: var(--color-crimson);
   color: var(--color-on-dark);
 }
 
@@ -1289,6 +1295,65 @@ input:focus-visible {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.desk-day-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.desk-day-pill {
+  min-height: 36px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-card);
+  color: var(--color-ink);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: var(--shadow-card);
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+.desk-day-pill:hover:not(.is-active) {
+  border-color: var(--color-burgundy);
+  background-color: var(--color-burgundy-soft);
+}
+
+.desk-day-pill.is-active {
+  border-color: var(--color-burgundy);
+  background-color: var(--color-burgundy);
+  color: var(--color-on-dark);
+}
+
+.desk-day-pill-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+}
+
+.desk-day-pill-count.is-pending {
+  background-color: var(--color-crimson);
+  color: var(--color-on-dark);
+}
+
+.desk-day-pill-count.is-ok {
+  background-color: var(--color-green-soft);
+  color: var(--color-green);
+}
+
+.desk-day-pill.is-active .desk-day-pill-count.is-ok {
+  background-color: rgba(255, 255, 255, 0.2);
+  color: var(--color-on-dark);
 }
 
 .field-label-inline {
@@ -2135,7 +2200,9 @@ input:focus-visible {
 
 .conversa-form-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 8px;
 }
 
 /* ---------------- Modal & Toasts ---------------- */

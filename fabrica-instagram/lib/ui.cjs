@@ -191,6 +191,8 @@ function renderShell({ token, snapshot, notice = '' }) {
           </div>
         </div>
 
+        <div id="desk-day-pills" class="desk-day-pills" role="tablist" aria-label="Lotes ativos por dia" hidden></div>
+
         <div id="pieces-container" class="pieces-container"></div>
       </section>
     </main>

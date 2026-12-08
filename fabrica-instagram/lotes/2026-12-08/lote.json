@@ -1,0 +1,23 @@
+{
+  "conta": "@vinhedovirtual",
+  "pecas": {
+    "A": {
+      "formato": "Feed",
+      "hora": "18:30",
+      "titulo": "Por que a altitude muda o Malbec",
+      "vinho": "ALAMOS MALBEC",
+      "objetivo": "Desejo pelo produto + identidade de marca",
+      "cenario": "Aparador de madeira escura com luz dourada natural de janela",
+      "arquivo": "A-feed.jpg"
+    },
+    "B": {
+      "formato": "Story",
+      "hora": "12:30",
+      "titulo": "Os Andes que dão frescor ao Malbec",
+      "vinho": "ALAMOS MALBEC",
+      "objetivo": "Detalhe contemplativo do rótulo e conversão via link na bio",
+      "cenario": "Aparador de madeira escura e parede bege com luz lateral suave",
+      "arquivo": "B-story.jpg"
+    }
+  }
+}

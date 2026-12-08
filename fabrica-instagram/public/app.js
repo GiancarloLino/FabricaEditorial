@@ -972,34 +972,50 @@
     if (gradeHoje) byDay.set(gradeHoje.diaSemana, gradeHoje)
     if (gradeLote) byDay.set(gradeLote.diaSemana, gradeLote)
 
+    const activeLotsByWeekday = new Map()
+    for (const r of snap.lote?.resumoDiasAtivos || []) {
+      if (!activeLotsByWeekday.has(r.diaSemana)) {
+        activeLotsByWeekday.set(r.diaSemana, r)
+      }
+    }
+
     const todayIdx = gradeHoje?.diaSemana ?? new Date().getDay()
     const lotIdx = gradeLote?.diaSemana ?? null
-    const lotIsTomorrow = isTomorrowIso(snap.hoje, snap.lote?.diaAtual)
     const ordered = WEEK_ORDER.map((idx) => byDay.get(idx)).filter(Boolean)
 
     stripEl.innerHTML = ordered
       .map((d) => {
         const isToday = d.diaSemana === todayIdx
-        const isLot = lotIdx !== null && d.diaSemana === lotIdx
+        const lotSummary = activeLotsByWeekday.get(d.diaSemana) || null
+        const isLot = (lotIdx !== null && d.diaSemana === lotIdx) || Boolean(lotSummary)
         const isSelected = d.diaSemana === state.selectedWeekDay
         const mix = (d.pecas || []).map((p) => p.formato).join(' + ')
 
         let badgeHtml = ''
-        if (isToday && isLot) {
-          badgeHtml = '<span class="day-pill-badge is-today is-lot" title="Dia atual e lote aberto na mesa">Hoje · Lote</span>'
+        if (lotSummary) {
+          const isSumToday = lotSummary.dia === snap.hoje
+          const isSumTomorrow = isTomorrowIso(snap.hoje, lotSummary.dia)
+          const prefix = isSumToday ? 'Hoje' : isSumTomorrow ? 'Amanhã' : lotSummary.dia.slice(5).split('-').reverse().join('/')
+          if (lotSummary.pendentes > 0) {
+            badgeHtml = `<span class="day-pill-badge is-pending" title="Clique para abrir e aprovar o lote de ${esc(lotSummary.dia)} (${lotSummary.pendentes} pendente(s))">${esc(prefix)} · ${lotSummary.pendentes} pend.</span>`
+          } else {
+            badgeHtml = `<span class="day-pill-badge ${isSumToday ? 'is-today' : 'is-lot'}" title="Lote de ${esc(lotSummary.dia)} pronto/aprovado — clique para abrir">${esc(prefix)} · OK</span>`
+          }
         } else if (isToday) {
           badgeHtml = '<span class="day-pill-badge is-today" title="Dia atual">Hoje</span>'
-        } else if (isLot) {
-          const lotLabel = lotIsTomorrow ? 'Amanhã' : 'Lote'
-          const lotTitle = lotIsTomorrow ? 'Lote de amanhã aberto para aprovação na mesa' : 'Lote aberto na mesa'
-          badgeHtml = `<span class="day-pill-badge is-lot" title="${lotTitle}">${esc(lotLabel)}</span>`
+        } else if (lotIdx !== null && d.diaSemana === lotIdx && snap.lote?.diaAtual) {
+          const lotLabel = isTomorrowIso(snap.hoje, snap.lote.diaAtual) ? 'Amanhã' : 'Lote'
+          badgeHtml = `<span class="day-pill-badge is-lot" title="Lote aberto na mesa">${esc(lotLabel)}</span>`
         }
+
+        const lotAttr = lotSummary ? `data-lot-day="${esc(lotSummary.dia)}"` : ''
 
         return `
           <button
             type="button"
-            class="day-pill ${isToday ? 'is-today' : ''} ${isLot ? 'is-lot' : ''} ${isSelected ? 'is-selected' : ''}"
+            class="day-pill ${isToday ? 'is-today' : ''} ${isLot ? 'is-lot' : ''} ${lotSummary ? 'is-has-lot' : ''} ${isSelected ? 'is-selected' : ''}"
             data-weekday="${d.diaSemana}"
+            ${lotAttr}
           >
             <div class="day-pill-head">
               <span class="day-pill-name">${esc(d.sigla)}</span>
@@ -1015,6 +1031,11 @@
       btn.addEventListener('click', () => {
         state.selectedWeekDay = Number(btn.dataset.weekday)
         state.weekDayManuallySelected = true
+        const lotDay = btn.dataset.lotDay
+        if (lotDay && (lotDay !== state.snapshot?.lote?.diaAtual || state.snapshot?.lote?.historico)) {
+          switchView(lotDay, false)
+          return
+        }
         renderWeeklyStrip()
       })
     })
@@ -1046,12 +1067,14 @@
   }
 
   function renderDeskControls() {
-    const lote = state.snapshot?.lote || {}
+    const snap = state.snapshot || {}
+    const lote = snap.lote || {}
     const isHist = Boolean(lote.historico)
     const tabDesk = document.getElementById('tab-approval-desk')
     const tabHist = document.getElementById('tab-lot-history')
     const pendingBadge = document.getElementById('pending-badge')
     const daySelect = document.getElementById('day-select')
+    const dayPillsEl = document.getElementById('desk-day-pills')
 
     if (tabDesk && tabHist) {
       tabDesk.classList.toggle('is-active', !isHist)
@@ -1061,7 +1084,48 @@
     }
 
     if (pendingBadge) {
-      pendingBadge.textContent = String(lote.pendentes ?? 0)
+      pendingBadge.textContent = String(lote.pendentesTotal ?? lote.pendentes ?? 0)
+    }
+
+    const resumoDias = Array.isArray(lote.resumoDiasAtivos) ? lote.resumoDiasAtivos : []
+    const resumoByDay = new Map(resumoDias.map((r) => [r.dia, r]))
+
+    if (dayPillsEl) {
+      if (!isHist && resumoDias.length) {
+        dayPillsEl.hidden = false
+        dayPillsEl.innerHTML = resumoDias
+          .map((r) => {
+            const active = r.dia === lote.diaAtual
+            const isDiaHoje = r.dia === snap.hoje
+            const isDiaAmanha = isTomorrowIso(snap.hoje, r.dia)
+            const dateBr = r.dia.slice(5).split('-').reverse().join('/')
+            const titleLabel = isDiaHoje ? `Hoje · ${dateBr}` : isDiaAmanha ? `Amanhã · ${dateBr}` : `${r.sigla} · ${dateBr}`
+            const statusText = r.pendentes > 0 ? `${r.pendentes} pend.` : 'Aprovado'
+            return `
+              <button
+                type="button"
+                class="desk-day-pill ${active ? 'is-active' : ''}"
+                data-desk-day="${esc(r.dia)}"
+                role="tab"
+                aria-selected="${active ? 'true' : 'false'}"
+              >
+                <span>${esc(titleLabel)}</span>
+                <span class="desk-day-pill-count ${r.pendentes > 0 ? 'is-pending' : 'is-ok'}">${esc(statusText)}</span>
+              </button>
+            `
+          })
+          .join('')
+        dayPillsEl.querySelectorAll('[data-desk-day]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            if (btn.dataset.deskDay && btn.dataset.deskDay !== lote.diaAtual) {
+              switchView(btn.dataset.deskDay, false)
+            }
+          })
+        })
+      } else {
+        dayPillsEl.hidden = true
+        dayPillsEl.innerHTML = ''
+      }
     }
 
     if (daySelect) {
@@ -1072,7 +1136,11 @@
       } else {
         daySelect.disabled = false
         daySelect.innerHTML = daysList
-          .map((d) => `<option value="${esc(d)}" ${d === lote.diaAtual ? 'selected' : ''}>${esc(d)}</option>`)
+          .map((d) => {
+            const info = resumoByDay.get(d)
+            const suffix = info ? ` (${info.sigla} · ${info.pendentes > 0 ? `${info.pendentes} pend.` : 'OK'})` : ''
+            return `<option value="${esc(d)}" ${d === lote.diaAtual ? 'selected' : ''}>${esc(d + suffix)}</option>`
+          })
           .join('')
       }
     }
@@ -1805,6 +1873,11 @@
             </div>
 
             <div class="conversa-form-actions">
+              ${
+                openQuestion
+                  ? '<button type="button" id="btn-resolve-questions" class="btn btn-secondary"><span class="btn-label">Marcar como resolvida</span></button>'
+                  : ''
+              }
               <button type="submit" id="btn-send-reply" class="btn btn-primary">
                 <span class="btn-label">Enviar resposta ao agente</span>
               </button>
@@ -1822,8 +1895,31 @@
       const fileInput = document.getElementById('conversa-file-input')
       const attachErr = document.getElementById('conversa-attach-error')
       const clearFileBtn = document.getElementById('btn-clear-conversa-file')
+      const resolveBtn = document.getElementById('btn-resolve-questions')
       const replyForm = document.getElementById('conversa-reply-form')
       const sendBtn = document.getElementById('btn-send-reply')
+
+      if (resolveBtn) {
+        resolveBtn.addEventListener('click', async () => {
+          setBusy(resolveBtn, true, 'Encerrando...')
+          try {
+            const res = await apiJson(`/api/agentes/${encodeURIComponent(stationId)}/resolver`, {
+              method: 'POST',
+              body: JSON.stringify({ token: state.token }),
+            })
+            if (state.drawerData) {
+              state.drawerData.mensagens = res.mensagens || []
+            }
+            showToast('Pergunta encerrada no estúdio.', 'success')
+            await refreshSnapshot()
+            renderDrawer()
+          } catch (err) {
+            showBanner(err.message, 'error')
+          } finally {
+            setBusy(resolveBtn, false)
+          }
+        })
+      }
 
       if (msgTa) {
         msgTa.addEventListener('input', () => {

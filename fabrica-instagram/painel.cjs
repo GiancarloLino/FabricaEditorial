@@ -28,6 +28,7 @@ const {
   getStationMessages,
   getStationsState,
   readAgentDocs,
+  resolveStationQuestions,
   updateStationActivity,
   writeAgentDoc,
 } = require('./lib/agentes.cjs')
@@ -121,12 +122,57 @@ function buildSnapshot(selectedDay = null, history = false) {
   const dates = days(lotsDir)
   const clock = localDateTime()
   const [today] = clock
-  const activeDays = dates.filter((d) => d > today || (d === today && listItems(db, lotsDir, d).some((p) => !expired(p, clock)))).sort()
+  const activeItemsByDay = new Map()
+  const activeDays = dates
+    .filter((d) => {
+      if (d > today) {
+        activeItemsByDay.set(d, listItems(db, lotsDir, d).map((p) => ({ ...p, expirada: expired(p, clock) })))
+        return true
+      }
+      if (d === today) {
+        const dayItems = listItems(db, lotsDir, d).map((p) => ({ ...p, expirada: expired(p, clock) }))
+        if (dayItems.some((p) => !p.expirada)) {
+          activeItemsByDay.set(d, dayItems)
+          return true
+        }
+      }
+      return false
+    })
+    .sort()
+
   const pastDays = dates.filter((d) => !activeDays.includes(d))
   if (selectedDay && pastDays.includes(selectedDay)) history = true
   const available = history ? dates : activeDays
-  const currentDay = selectedDay && available.includes(selectedDay) ? selectedDay : history ? pastDays[0] || dates[0] || null : activeDays[0] || null
-  const items = currentDay ? listItems(db, lotsDir, currentDay).map((p) => ({ ...p, expirada: expired(p, clock) })) : []
+
+  const resumoDiasAtivos = activeDays.map((d) => {
+    const grade = gradeSemanalParaData(d)
+    const dayItems = activeItemsByDay.get(d) || []
+    const pendentes = dayItems.filter((i) => i.estado === 'pendente' && !i.expirada).length
+    const aprovadas = dayItems.filter((i) => ['aprovado', 'agendada', 'reservado', 'publicado'].includes(i.estado)).length
+    return {
+      dia: d,
+      diaSemana: grade.diaSemana,
+      sigla: grade.sigla,
+      nome: grade.nome,
+      total: dayItems.length,
+      pendentes,
+      aprovadas,
+    }
+  })
+  const pendentesTotal = resumoDiasAtivos.reduce((acc, r) => acc + r.pendentes, 0)
+  const firstPendingDay = resumoDiasAtivos.find((r) => r.pendentes > 0)?.dia || null
+
+  const currentDay =
+    selectedDay && available.includes(selectedDay)
+      ? selectedDay
+      : history
+        ? pastDays[0] || dates[0] || null
+        : firstPendingDay || activeDays[0] || null
+
+  const items = currentDay
+    ? activeItemsByDay.get(currentDay) || listItems(db, lotsDir, currentDay).map((p) => ({ ...p, expirada: expired(p, clock) }))
+    : []
+  const allActiveItems = activeDays.flatMap((d) => activeItemsByDay.get(d) || [])
   const pendingCount = items.filter((i) => i.estado === 'pendente' && !i.expirada).length
   const estacoes = getStationsState(db)
   const perguntasAbertasTotal = estacoes.reduce((acc, s) => acc + (s.perguntasAbertas || 0), 0)
@@ -139,7 +185,7 @@ function buildSnapshot(selectedDay = null, history = false) {
     producaoAtiva: getProductionLock(db),
     proximoDiaAlvo: resolveNextTargetDay(clock),
     perguntasAbertasTotal,
-    proximaPublicacao: getNextScheduledSummary(items, clock),
+    proximaPublicacao: getNextScheduledSummary(allActiveItems.length ? allActiveItems : items, clock),
     estacoes,
     logs: getRecentLogs(db, null, 45),
     hoje: today,
@@ -150,7 +196,9 @@ function buildSnapshot(selectedDay = null, history = false) {
       diaAtual: currentDay,
       diasDisponiveis: available,
       todosDias: dates,
+      resumoDiasAtivos,
       pendentes: pendingCount,
+      pendentesTotal,
       pecas: items,
     },
   }
@@ -170,12 +218,12 @@ async function readRequestBody(req, maxBytes = 131072) {
 function createAppServer(port, opts = {}) {
   let host = '127.0.0.1:' + port
   let origin = 'http://' + host
-  const sseClients = new Set()
+  const sseClients = new Map()
   const watchIntervalMs = Number(opts.watchIntervalMs) || 1000
 
   const broadcast = (payload) => {
     const frame = `data: ${JSON.stringify(payload)}\n\n`
-    for (const res of sseClients) {
+    for (const res of sseClients.keys()) {
       try {
         res.write(frame)
       } catch {
@@ -194,14 +242,27 @@ function createAppServer(port, opts = {}) {
       const current = `${computeDbWatermark(db)}|${computeLotsSignature(lotsDir)}`
       if (current !== lastWatermark) {
         lastWatermark = current
-        broadcast({ tipo: 'sync', snapshot: buildSnapshot(null, false) })
+        const cachedFrames = new Map()
+        for (const [res, meta] of sseClients.entries()) {
+          const cacheKey = `${meta.dia || ''}|${meta.historico ? '1' : '0'}`
+          let frame = cachedFrames.get(cacheKey)
+          if (!frame) {
+            frame = `data: ${JSON.stringify({ tipo: 'sync', snapshot: buildSnapshot(meta.dia || null, Boolean(meta.historico)) })}\n\n`
+            cachedFrames.set(cacheKey, frame)
+          }
+          try {
+            res.write(frame)
+          } catch {
+            sseClients.delete(res)
+          }
+        }
       }
     } catch {}
   }, watchIntervalMs)
   watcher.unref()
 
   const heartbeat = setInterval(() => {
-    for (const res of sseClients) {
+    for (const res of sseClients.keys()) {
       try {
         res.write(': ping\n\n')
       } catch {
@@ -242,8 +303,12 @@ function createAppServer(port, opts = {}) {
           Connection: 'keep-alive',
         })
         lastWatermark = `${computeDbWatermark(db)}|${computeLotsSignature(lotsDir)}`
-        res.write(`data: ${JSON.stringify({ tipo: 'init', snapshot: buildSnapshot(url.searchParams.get('dia'), url.searchParams.get('historico') === '1') })}\n\n`)
-        sseClients.add(res)
+        const clientMeta = {
+          dia: url.searchParams.get('dia') || null,
+          historico: url.searchParams.get('historico') === '1',
+        }
+        res.write(`data: ${JSON.stringify({ tipo: 'init', snapshot: buildSnapshot(clientMeta.dia, clientMeta.historico) })}\n\n`)
+        sseClients.set(res, clientMeta)
         req.on('close', () => sseClients.delete(res))
         return
       }
@@ -373,6 +438,17 @@ function createAppServer(port, opts = {}) {
         insist(contentType === 'application/json', 'Envie JSON.')
         const data = JSON.parse(rawBody || '{}')
         insist(data.token === csrfToken, 'Token de segurança inválido.')
+
+        const agentResolveMatch = /^\/api\/agentes\/([a-z0-9-]+)\/resolver$/.exec(url.pathname)
+        if (agentResolveMatch) {
+          const stationId = agentResolveMatch[1]
+          const result = resolveStationQuestions(db, stationId, { motivo: data.motivo })
+          return sendJson(200, {
+            ok: true,
+            ...result,
+            mensagens: getStationMessages(db, stationId, 50),
+          })
+        }
 
         const agentAnswerMatch = /^\/api\/agentes\/([a-z0-9-]+)\/responder$/.exec(url.pathname)
         if (agentAnswerMatch) {

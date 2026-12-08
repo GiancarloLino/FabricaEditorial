@@ -462,4 +462,146 @@ describe('Fábrica Editorial Vinhedo Virtual — Testes Automatizados', () => {
       /Tamanho da imagem inválido|Arquivo inválido/
     )
   })
+
+  it('auto-encerra perguntas abertas ao concluir ou avançar de dia e via POST /api/agentes/:id/resolver', async () => {
+    const painel = require('../painel.cjs')
+    addAgentQuestion(painel.db, '02-fotografia-carrossel', {
+      mensagem: 'Pergunta antiga de ontem',
+      dia: '2099-12-10',
+      pecaId: 'A',
+    })
+    assert.equal(getStationsState(painel.db).find((s) => s.id === '02-fotografia-carrossel').perguntasAbertas, 1)
+
+    // Avançar para um dia mais novo deve encerrar a pergunta do dia anterior
+    updateStationActivity(painel.db, '02-fotografia-carrossel', {
+      status: 'trabalhando',
+      tarefa: 'Produzindo lote novo',
+      diaAtual: '2099-12-11',
+      progresso: 40,
+    })
+    assert.equal(getStationsState(painel.db).find((s) => s.id === '02-fotografia-carrossel').perguntasAbertas, 0)
+
+    // Nova pergunta encerrada ao atingir ocioso 100%
+    addAgentQuestion(painel.db, '02-fotografia-carrossel', {
+      mensagem: 'Pergunta do lote atual',
+      dia: '2099-12-11',
+      pecaId: 'A',
+    })
+    updateStationActivity(painel.db, '02-fotografia-carrossel', {
+      status: 'ocioso',
+      tarefa: 'Lote concluído',
+      diaAtual: '2099-12-11',
+      progresso: 100,
+    })
+    assert.equal(getStationsState(painel.db).find((s) => s.id === '02-fotografia-carrossel').perguntasAbertas, 0)
+
+    // Encerramento manual via POST /api/agentes/:id/resolver
+    addAgentQuestion(painel.db, '02-fotografia-carrossel', {
+      mensagem: 'Pergunta para dispensar manualmente',
+      dia: '2099-12-11',
+      pecaId: 'B',
+    })
+    const server = painel.createAppServer(0)
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+    try {
+      const estado = await (await fetch(`http://127.0.0.1:${port}/api/estado`)).json()
+      const res = await fetch(`http://127.0.0.1:${port}/api/agentes/02-fotografia-carrossel/resolver`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` },
+        body: JSON.stringify({ token: estado.token }),
+      })
+      assert.equal(res.status, 200)
+      const data = await res.json()
+      assert.equal(data.ok, true)
+      assert.equal(data.resolvidas, 1)
+      const st = getStationsState(painel.db).find((s) => s.id === '02-fotografia-carrossel')
+      assert.equal(st.perguntasAbertas, 0)
+      assert.equal(st.status, 'ocioso')
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('prioriza lote ativo com pendências no snapshot e preserva dia escolhido no SSE sync', async () => {
+    const painel = require('../painel.cjs')
+    const d1 = '2099-12-20'
+    const d2 = '2099-12-21'
+    const dir1 = path.join(painel.lotsDir, d1)
+    const dir2 = path.join(painel.lotsDir, d2)
+
+    try {
+      fs.mkdirSync(dir1, { recursive: true })
+      fs.mkdirSync(dir2, { recursive: true })
+      fs.writeFileSync(path.join(dir1, 'A-feed.jpg'), Buffer.from('jpeg-1'))
+      fs.writeFileSync(path.join(dir1, 'A-legenda.txt'), 'Legenda 1')
+      fs.writeFileSync(
+        path.join(dir1, 'lote.json'),
+        JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '18:30', titulo: 'Peca 1' } } })
+      )
+      fs.writeFileSync(path.join(dir2, 'A-feed.jpg'), Buffer.from('jpeg-2'))
+      fs.writeFileSync(path.join(dir2, 'A-legenda.txt'), 'Legenda 2')
+      fs.writeFileSync(
+        path.join(dir2, 'lote.json'),
+        JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '18:30', titulo: 'Peca 2' } } })
+      )
+
+      const item1 = getItem(painel.db, painel.lotsDir, d1, 'A')
+      changeState(painel.db, painel.lotsDir, painel.enviosDir, 'aprovado', d1, 'A', item1.versao)
+
+      const snapDefault = painel.buildSnapshot(null, false)
+      const sum1 = snapDefault.lote.resumoDiasAtivos.find((r) => r.dia === d1)
+      const sum2 = snapDefault.lote.resumoDiasAtivos.find((r) => r.dia === d2)
+      assert.ok(sum1 && sum1.pendentes === 0 && sum1.aprovadas === 1)
+      assert.ok(sum2 && sum2.pendentes === 1)
+      assert.ok(snapDefault.lote.pendentesTotal >= 1)
+
+      const firstActivePending = snapDefault.lote.resumoDiasAtivos.find((r) => r.pendentes > 0)
+      assert.equal(snapDefault.lote.diaAtual, firstActivePending.dia)
+
+      // Conectar SSE focado em d1 (mesmo já aprovado) e validar que sync mantém d1
+      const server = painel.createAppServer(0, { watchIntervalMs: 80 })
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const { port } = server.address()
+      const ctrl = new AbortController()
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/eventos?dia=${d1}`, { signal: ctrl.signal })
+        const reader = res.body.getReader()
+        const dec = new TextDecoder()
+
+        let initBuf = ''
+        while (!initBuf.includes('\n\n')) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          initBuf += dec.decode(chunk.value, { stream: true })
+        }
+        assert.ok(initBuf.includes(`"diaAtual":"${d1}"`))
+
+        const extDb = openDb(fabricaRoot)
+        try {
+          extDb
+            .prepare('INSERT OR REPLACE INTO atividade_agentes (estacao, status, tarefa, pecaAtual, diaAtual, progresso, atualizadoEm) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run('01-pauta', 'trabalhando', 'Sync preservando dia', 'A', d1, 33, new Date().toISOString())
+        } finally {
+          extDb.close()
+        }
+
+        const deadline = Date.now() + 2500
+        let syncBuf = ''
+        while (Date.now() < deadline && !syncBuf.includes('"tipo":"sync"')) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          syncBuf += dec.decode(chunk.value, { stream: true })
+        }
+        assert.ok(syncBuf.includes('"tipo":"sync"'))
+        assert.ok(syncBuf.includes(`"diaAtual":"${d1}"`), 'SSE sync deve preservar o dia selecionado pelo cliente')
+      } finally {
+        ctrl.abort()
+        await new Promise((resolve) => server.close(resolve))
+      }
+    } finally {
+      fs.rmSync(dir1, { recursive: true, force: true })
+      fs.rmSync(dir2, { recursive: true, force: true })
+    }
+  })
 })

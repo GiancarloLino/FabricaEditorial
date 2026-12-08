@@ -1,5 +1,5 @@
 {
-  "atualizadoEm": "2026-12-06T00:54:36.440Z",
+  "atualizadoEm": "2026-12-08T13:06:23.229Z",
   "vinhos": [
     {
       "id": "b4f7ad3a-8815-4bb1-ae85-e0043710a022",
@@ -9,15 +9,6 @@
       "tipo_vinho": null,
       "uva": null,
       "preco_unidade": 119.9
-    },
-    {
-      "id": "359452eb-610e-430e-9828-90086a779d7b",
-      "nome": "Accademia Moscato",
-      "estoque": 54,
-      "ativo": true,
-      "tipo_vinho": "Espumante",
-      "uva": "Moscato Giallo",
-      "preco_unidade": 117.9
     },
     {
       "id": "e990987e-3c0b-49e0-8b94-80c2d14fcf73",
@@ -281,6 +272,15 @@
       "preco_unidade": 159.9
     },
     {
+      "id": "b23d4be3-6bf0-4e0a-87b9-d938f0ee6699",
+      "nome": "Judas Malbec",
+      "estoque": 5,
+      "ativo": true,
+      "tipo_vinho": "Tinto",
+      "uva": "Malbec",
+      "preco_unidade": 385
+    },
+    {
       "id": "02bee8b1-a57c-4dc7-b341-86df6dc7d675",
       "nome": "Kalós Cru",
       "estoque": 1,
@@ -369,15 +369,6 @@
       "tipo_vinho": null,
       "uva": null,
       "preco_unidade": 375
-    },
-    {
-      "id": "61f2aa29-b4c3-4077-9457-ba48fa319b79",
-      "nome": "MOSQUITA MUERTA",
-      "estoque": 11,
-      "ativo": true,
-      "tipo_vinho": null,
-      "uva": null,
-      "preco_unidade": 139.9
     },
     {
       "id": "4ae00db3-ee2f-4672-84e3-88e4ca70daad",

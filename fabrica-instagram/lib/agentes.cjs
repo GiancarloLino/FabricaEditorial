@@ -118,6 +118,18 @@ function updateStationActivity(db, stationId, opts = {}) {
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `).run(stationId, status, tarefa, pecaAtual, diaAtual, progresso, now)
 
+  if (status === 'ocioso' && progresso >= 100) {
+    db.prepare(
+      `UPDATE mensagens_agentes SET status = 'resolvida', respondidoEm = ?
+       WHERE estacao = ? AND autor = 'agente' AND status = 'aberta'`
+    ).run(now, stationId)
+  } else if (status !== 'aguardando' && diaAtual) {
+    db.prepare(
+      `UPDATE mensagens_agentes SET status = 'resolvida', respondidoEm = ?
+       WHERE estacao = ? AND autor = 'agente' AND status = 'aberta' AND dia IS NOT NULL AND dia < ?`
+    ).run(now, stationId, diaAtual)
+  }
+
   if (opts.log !== false) {
     const nivel = opts.logNivel || (status === 'erro' ? 'erro' : 'info')
     const msg = String(opts.logMensagem || tarefa).slice(0, 1000)
@@ -280,6 +292,33 @@ function answerAgentQuestion(db, stationId, opts = {}) {
   return payload
 }
 
+function resolveStationQuestions(db, stationId, opts = {}) {
+  assertStationId(stationId)
+  const now = new Date().toISOString()
+  const info = db
+    .prepare(
+      `UPDATE mensagens_agentes SET status = 'resolvida', respondidoEm = ?
+       WHERE estacao = ? AND autor = 'agente' AND status = 'aberta'`
+    )
+    .run(now, stationId)
+  const resolvidas = Number(info.changes) || 0
+
+  const current = db.prepare('SELECT status, diaAtual, pecaAtual FROM atividade_agentes WHERE estacao = ?').get(stationId)
+  if (current && current.status === 'aguardando') {
+    updateStationActivity(db, stationId, {
+      status: 'ocioso',
+      tarefa: String(opts.motivo || '').trim() || 'Pergunta marcada como resolvida',
+      diaAtual: current.diaAtual || null,
+      pecaAtual: current.pecaAtual || null,
+      progresso: 100,
+      logMensagem: String(opts.motivo || '').trim() || 'Pergunta pendente encerrada no estúdio',
+    })
+  }
+
+  bus.emit('evento', { tipo: 'resposta', estacao: stationId, resolvidas })
+  return { estacao: stationId, resolvidas }
+}
+
 function getStationMessages(db, stationId, limit = 50) {
   assertStationId(stationId)
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50))
@@ -320,6 +359,7 @@ module.exports = {
   getStationMessages,
   getStationsState,
   readAgentDocs,
+  resolveStationQuestions,
   updateStationActivity,
   writeAgentDoc,
 }

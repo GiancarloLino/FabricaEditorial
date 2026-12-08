@@ -1,0 +1,29 @@
+{
+  "conta": "@vinhedovirtual",
+  "pecas": {
+    "A": {
+      "formato": "Carrossel",
+      "hora": "18:30",
+      "titulo": "Branco seco que segura a mesa no calor",
+      "vinho": "NICASIA BLANC DE BLANCS",
+      "objetivo": "Envios no Direct + intenção de compra",
+      "cenario": "Varanda de fim de tarde com mesa redonda de madeira e luz natural",
+      "slides": [
+        "A-slide-01.jpg",
+        "A-slide-02.jpg",
+        "A-slide-03.jpg",
+        "A-slide-04.jpg",
+        "A-slide-05.jpg"
+      ]
+    },
+    "B": {
+      "formato": "Story",
+      "hora": "19:30",
+      "titulo": "Qual prato pede um branco gelado hoje?",
+      "vinho": "NICASIA BLANC DE BLANCS",
+      "objetivo": "Conversa e pedidos via link da bio (WhatsApp)",
+      "cenario": "Varanda de fim de tarde com mesa redonda de madeira e luz natural",
+      "arquivo": "B-story.jpg"
+    }
+  }
+}
