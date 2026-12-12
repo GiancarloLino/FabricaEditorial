@@ -1,0 +1,23 @@
+{
+  "conta": "@vinhedovirtual",
+  "pecas": {
+    "A": {
+      "formato": "Feed",
+      "hora": "18:30",
+      "titulo": "Precisa de decanter?",
+      "vinho": "DV CATENA CABERNET MALBEC",
+      "objetivo": "Curtidas por alcance + tempo de leitura",
+      "cenario": "Mesa posta de jantar em casa em carvalho natural com luz natural de janela",
+      "arquivo": "A-feed.jpg"
+    },
+    "B": {
+      "formato": "Story",
+      "hora": "12:30",
+      "titulo": "Você abre o tinto direto ou usa decanter?",
+      "vinho": "Serviço de tinto na mesa de casa",
+      "objetivo": "Conversa no Direct + alcance",
+      "cenario": "Close editorial de taça em mesa de madeira com guardanapo de linho e luz natural",
+      "arquivo": "B-story.jpg"
+    }
+  }
+}

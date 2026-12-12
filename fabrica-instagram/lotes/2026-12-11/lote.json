@@ -1,0 +1,29 @@
+{
+  "conta": "@vinhedovirtual",
+  "pecas": {
+    "A": {
+      "formato": "Carrossel",
+      "hora": "17:30",
+      "titulo": "Escolha do fim de semana: branco ou tinto?",
+      "vinho": "LUIGI BOSCA CHARDONNAY & LUIGI BOSCA MALBEC",
+      "objetivo": "Conversão e vendas no pico do fim de semana",
+      "cenario": "Varanda de fim de tarde com mesa redonda de madeira e luz natural",
+      "slides": [
+        "A-slide-01.jpg",
+        "A-slide-02.jpg",
+        "A-slide-03.jpg",
+        "A-slide-04.jpg",
+        "A-slide-05.jpg"
+      ]
+    },
+    "B": {
+      "formato": "Story",
+      "hora": "19:00",
+      "titulo": "Branco gelado ou tinto clássico hoje?",
+      "vinho": "LUIGI BOSCA CHARDONNAY & LUIGI BOSCA MALBEC",
+      "objetivo": "Conversão e vendas no pico do fim de semana",
+      "cenario": "Varanda de fim de tarde com mesa redonda de madeira e luz natural",
+      "arquivo": "B-story.jpg"
+    }
+  }
+}

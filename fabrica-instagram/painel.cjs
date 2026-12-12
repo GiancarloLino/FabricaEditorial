@@ -57,6 +57,7 @@ const {
 } = require('./lib/garrafas.cjs')
 const {
   acompanhar,
+  archiveOldAutomationChats,
   dispararAntigravity,
   enviarRespostaAoAgente,
   getNextScheduledSummary,
@@ -705,6 +706,7 @@ node painel.cjs catalogo [AAAA-MM-DD]
 node painel.cjs estacao <id> <status> "<tarefa>" [--dia=AAAA-MM-DD] [--peca=A] [--progresso=50]
 node painel.cjs perguntar <id> "<pergunta>" [--dia=AAAA-MM-DD] [--peca=A]
 node painel.cjs lock status|adquirir|liberar [AAAA-MM-DD]
+node painel.cjs limpar-chats [--manter=CONVERSA_ID]
 node painel.cjs salvar-referencia <slug> <https-url> [--nome="..."] [--fonte="..."]
 node painel.cjs compor <manifesto.json>
 node painel.cjs qa DIA ID VERSAO aprovado|reprovado "<resumo>"
@@ -790,10 +792,27 @@ async function runCli() {
       const target = a2 || resolveNextTargetDay()
       console.log(JSON.stringify(acquireProductionLock(db, { dia: target, origem: flags.origem || 'cli', ttlSec: 900 })))
     } else if (a1 === 'liberar') {
-      console.log(JSON.stringify(releaseProductionLock(db)))
+      const released = releaseProductionLock(db)
+      let chatsLimpos = null
+      if (process.env.FABRICA_DISABLE_DISPATCH !== '1') {
+        try {
+          chatsLimpos = await archiveOldAutomationChats()
+        } catch (err) {
+          chatsLimpos = { ok: false, error: err.message }
+        }
+      }
+      console.log(JSON.stringify({ ...released, chatsLimpos }))
     } else {
       console.log(JSON.stringify({ active: getProductionLock(db) }))
     }
+    return
+  }
+  if (command === 'limpar-chats') {
+    const out = await archiveOldAutomationChats({
+      projectId: flags.project || undefined,
+      keepConversationId: flags.manter || undefined,
+    })
+    console.log(JSON.stringify(out, null, 2))
     return
   }
   if (command === 'salvar-referencia') {

@@ -23,8 +23,8 @@ const { getItem, changeState, recordQa, listItems } = require('../lib/lotes.cjs'
 const { renderBatch } = require('../lib/compositor.cjs')
 const { getIntegrationHealth, publicarNoInstagram, testarConexoes } = require('../lib/publicador.cjs')
 const { salvarReferenciaUpload, findReferenceImage, listarGarrafasComPreview } = require('../lib/garrafas.cjs')
-const { acompanhar } = require('../despacho.cjs')
-const { gradeSemanalParaData, slugifyWine } = require('../lib/catalogo.cjs')
+const { acompanhar, archiveOldAutomationChats } = require('../despacho.cjs')
+const { calcularPrecoStory10Off, formatBrl, gradeSemanalParaData, slugifyWine } = require('../lib/catalogo.cjs')
 
 const fabricaRoot = path.resolve(__dirname, '..')
 
@@ -602,6 +602,107 @@ describe('Fábrica Editorial Vinhedo Virtual — Testes Automatizados', () => {
     } finally {
       fs.rmSync(dir1, { recursive: true, force: true })
       fs.rmSync(dir2, { recursive: true, force: true })
+    }
+  })
+
+  it('calcula 10% OFF nos Stories com precisão e renderiza capa_impacto, slide_lista e story_oferta', () => {
+    assert.equal(calcularPrecoStory10Off(78), 70.2)
+    assert.equal(formatBrl(70.2), 'R$ 70,20')
+    assert.equal(calcularPrecoStory10Off(179.9), 161.91)
+    assert.equal(formatBrl(179.9), 'R$ 179,90')
+    assert.equal(formatBrl(161.91), 'R$ 161,91')
+    assert.equal(calcularPrecoStory10Off(0), null)
+    assert.equal(formatBrl('abc'), null)
+
+    const outDir = path.join(tempRoot, 'out-v3')
+    const baseImg = path.join(fabricaRoot, 'acervo', 'cenarios', '02-aparador-calicanto-base.png')
+    const rendered = renderBatch([
+      {
+        saida: path.join(outDir, 'impacto.jpg'),
+        formato: 'Feed',
+        layout: 'capa_impacto',
+        imagem: baseImg,
+        titulo: 'Vai fazer carne hoje?',
+        texto: 'Esquece o óbvio na hora de escolher.',
+      },
+      {
+        saida: path.join(outDir, 'lista.jpg'),
+        formato: 'Carrossel',
+        layout: 'slide_lista',
+        titulo: '3 escolhas sem erro',
+        slideNum: 2,
+        totalSlides: 4,
+        itens: [
+          { titulo: 'Churrasco', descricao: 'Tinto encorpado com acidez viva', destaque: 'Top 1' },
+          { titulo: 'Pizza', descricao: 'Leve e frutado sem pesar' },
+        ],
+      },
+      {
+        saida: path.join(outDir, 'oferta.jpg'),
+        formato: 'Story',
+        layout: 'story_oferta',
+        imagem: baseImg,
+        selo: '10% OFF NO STORY',
+        titulo: 'Angélica Zapata',
+        texto: 'O tinto pra hoje.',
+        precoDe: 'R$ 179,90',
+        precoPor: 'R$ 161,91',
+        cta: 'Curta ou responda este Story e garanta os 10% OFF',
+      },
+    ])
+
+    assert.equal(rendered.length, 3)
+    assert.equal(rendered[0].width, 1080)
+    assert.equal(rendered[0].height, 1350)
+    assert.equal(rendered[1].width, 1080)
+    assert.equal(rendered[1].height, 1350)
+    assert.equal(rendered[2].width, 1080)
+    assert.equal(rendered[2].height, 1920)
+    for (const r of rendered) {
+      const hdr = fs.readFileSync(r.saida).subarray(0, 3)
+      assert.deepEqual([...hdr], [0xff, 0xd8, 0xff])
+    }
+  })
+
+  it('archiveOldAutomationChats mantém conversa mais nova/ativa e arquiva antigas ociosas', async () => {
+    const archivedCalls = []
+    const conversations = [
+      { id: 'conv-old-idle', metadata: { createTime: '2026-12-06T00:00:00Z' }, state: { runState: 'RUN_STATE_IDLE', updateTime: '2026-12-06T00:20:00Z' } },
+      { id: 'conv-newest', metadata: { createTime: '2026-12-12T18:00:00Z' }, state: { runState: 'RUN_STATE_IDLE', updateTime: '2026-12-12T18:06:00Z' } },
+      { id: 'conv-running', metadata: { createTime: '2026-12-10T00:00:00Z' }, state: { runState: 'RUN_STATE_RUNNING', updateTime: '2026-12-10T00:05:00Z' } },
+    ]
+    const mockServer = http.createServer(async (req, res) => {
+      const chunks = []
+      for await (const ch of req) chunks.push(ch)
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      if (req.url === '/product.v1.ConversationService/ListConversations') {
+        assert.equal(body.projectId, 'proj-123')
+        res.end(JSON.stringify({ conversations }))
+        return
+      }
+      if (req.url === '/product.v1.ConversationService/UpdateConversation') {
+        archivedCalls.push(body)
+        res.end(JSON.stringify({ conversation: { id: body.conversationId } }))
+        return
+      }
+      res.end('{}')
+    })
+    await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve))
+    const { port } = mockServer.address()
+    try {
+      const res = await archiveOldAutomationChats({
+        lsAddress: `127.0.0.1:${port}`,
+        csrf: 'test-csrf',
+        projectId: 'proj-123',
+      })
+      assert.equal(res.ok, true)
+      assert.equal(res.mantida, 'conv-newest')
+      assert.deepEqual(res.arquivadas, ['conv-old-idle'])
+      assert.equal(archivedCalls.length, 1)
+      assert.deepEqual(archivedCalls[0], { conversationId: 'conv-old-idle', annotations: { archived: true } })
+    } finally {
+      await new Promise((resolve) => mockServer.close(resolve))
     }
   })
 })

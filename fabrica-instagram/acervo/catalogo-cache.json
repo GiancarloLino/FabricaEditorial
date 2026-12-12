@@ -1,15 +1,6 @@
 {
-  "atualizadoEm": "2026-12-08T13:06:23.229Z",
+  "atualizadoEm": "2026-12-12T18:07:33.919Z",
   "vinhos": [
-    {
-      "id": "b4f7ad3a-8815-4bb1-ae85-e0043710a022",
-      "nome": "4000 GRAN RESERVA MALBEC",
-      "estoque": 1,
-      "ativo": true,
-      "tipo_vinho": null,
-      "uva": null,
-      "preco_unidade": 119.9
-    },
     {
       "id": "e990987e-3c0b-49e0-8b94-80c2d14fcf73",
       "nome": "ALAMOS CABERNET SAUVIGNON",
@@ -31,7 +22,7 @@
     {
       "id": "8871ab51-ff16-4379-83c0-9bdd6d94a387",
       "nome": "ALAMOS MALBEC",
-      "estoque": 8,
+      "estoque": 6,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -40,7 +31,7 @@
     {
       "id": "222f73bc-8c8f-4f34-9576-3c2e449ed09a",
       "nome": "ALMA NEGRA",
-      "estoque": 6,
+      "estoque": 4,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -112,7 +103,7 @@
     {
       "id": "bbb73902-4861-4ae3-be75-b834a0e85d5d",
       "nome": "CORDERO BONARDA",
-      "estoque": 6,
+      "estoque": 5,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -121,7 +112,7 @@
     {
       "id": "97effc23-7d3b-4ecf-88f3-bd7c9f8c5d5a",
       "nome": "CORDERO CABERNET",
-      "estoque": 6,
+      "estoque": 5,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -130,7 +121,7 @@
     {
       "id": "567060e4-c181-46ed-83c6-fd7ab204cfad",
       "nome": "CORDERO MALBEC",
-      "estoque": 41,
+      "estoque": 29,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -139,7 +130,7 @@
     {
       "id": "b97a8754-8e94-4303-855b-03c793eff2a7",
       "nome": "CORDERO SYRAH",
-      "estoque": 2,
+      "estoque": 1,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -175,7 +166,7 @@
     {
       "id": "d9d3cd88-78ca-4a25-8afb-6e329711add7",
       "nome": "DV CATENA CABERNET MALBEC",
-      "estoque": 22,
+      "estoque": 21,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -202,7 +193,7 @@
     {
       "id": "fd5ff590-0634-49e5-b005-85a507b2a6a5",
       "nome": "DV CATENA PINOT NOIR",
-      "estoque": 5,
+      "estoque": 4,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -229,7 +220,7 @@
     {
       "id": "a114db09-e4ff-46d0-82f1-9689fc8b73ce",
       "nome": "ESCORIHUELA MALBEC",
-      "estoque": 9,
+      "estoque": 7,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -281,15 +272,6 @@
       "preco_unidade": 385
     },
     {
-      "id": "02bee8b1-a57c-4dc7-b341-86df6dc7d675",
-      "nome": "Kalós Cru",
-      "estoque": 1,
-      "ativo": true,
-      "tipo_vinho": null,
-      "uva": null,
-      "preco_unidade": 169.9
-    },
-    {
       "id": "628c9638-a491-4eac-b3ab-4d597465adde",
       "nome": "LA FLOR CHARDONNAY",
       "estoque": 1,
@@ -306,15 +288,6 @@
       "tipo_vinho": null,
       "uva": null,
       "preco_unidade": 95.9
-    },
-    {
-      "id": "5fac2fa7-8f47-49e5-ad97-7d7a65e86a01",
-      "nome": "LA LINDA MALBEC",
-      "estoque": 1,
-      "ativo": true,
-      "tipo_vinho": null,
-      "uva": null,
-      "preco_unidade": 69.9
     },
     {
       "id": "e0abd099-3c8d-44ed-9882-ea5053688224",
@@ -355,7 +328,7 @@
     {
       "id": "91ad1017-1dc0-4ed2-a124-5766407074f7",
       "nome": "LUIGI BOSCA MALBEC",
-      "estoque": 9,
+      "estoque": 8,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -382,7 +355,7 @@
     {
       "id": "2e406c75-59e2-4aa1-a18d-e2905f2bf600",
       "nome": "NICASIA MALBEC",
-      "estoque": 12,
+      "estoque": 6,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -463,7 +436,7 @@
     {
       "id": "fadfd798-96ae-4fe7-a099-72ef8e3a3eaf",
       "nome": "SAINT FELICIEN MALBEC",
-      "estoque": 12,
+      "estoque": 10,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -472,7 +445,7 @@
     {
       "id": "ba04f0ff-a87e-473a-9e56-ed64036788c1",
       "nome": "SAPO DE OTRO POZO",
-      "estoque": 12,
+      "estoque": 6,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -499,7 +472,7 @@
     {
       "id": "82838707-865b-4939-b81c-ac3f83722e22",
       "nome": "TRUMPETER MALBEC",
-      "estoque": 5,
+      "estoque": 4,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,

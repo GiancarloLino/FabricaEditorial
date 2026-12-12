@@ -8,27 +8,32 @@ Operação editorial automatizada rodando localmente no **Antigravity** (Node 24
 
 ---
 
-## Regra Editorial da Marca
+## Regra Editorial da Marca ("Amigo Bom de Mesa")
 
-Cada peça deve responder sozinha a uma dúvida prática de quem compra, serve ou guarda vinho no dia a dia (*"depois de ver isso, eu sei como..."*).
+O perfil `@vinhedovirtual` precisa **prender atenção, dar vontade real de abrir uma garrafa e gerar conexão humana** — nunca parecer apostila técnica de sommelier nem vitrine fria de IA.
 
-- **Tom:** acolhedor, direto, sem jargão esnobe (termos como "seco" devem explicar o impacto prático na escolha).
-- **Alcance nacional:** embora o relógio operacional siga `America/Campo_Grande` e a loja tenha base em Campo Grande/MS, a `@vinhedovirtual` vende e envia para amantes de vinho em **todo o Brasil**. Por padrão, títulos, slides e legendas devem ter apelo brasileiro universal (*"no calor brasileiro"*, *"para a sua mesa"*, *"enviamos para todo o Brasil"*), sem forçar *"em Campo Grande"* em toda peça; citar Campo Grande ou entrega local no mesmo dia apenas pontualmente (`1–2x` por semana, quando o foco da peça for logística local), nunca como carimbo obrigatório.
-- **Estética e Zero Garrafa Inventada:** luz natural de janela e ambiente doméstico (zero visual artificial/glossy) com sombra de contato real; **nunca** gerar garrafa com marca apenas por descrição textual. Toda garrafa comercial deve partir de referência visual real verificada em `acervo/garrafas/<slug>/referencia.*`, preservando formato da garrafa, cor do vidro, cápsula, brasão, tipografia e rótulo frontal idênticos ao produto original (nunca recorte estilo adesivo).
-- **Autonomia operacional e chat único:** nunca fazer perguntas triviais de data no chat — mirar sempre o próximo dia futuro sem lote (amanhã) ou o dia explicitado no JSON da tarefa. Quando houver necessidade real de esclarecimento humano ou foto oficial da garrafa, registrar a pergunta no estúdio (`node painel.cjs perguntar ...`) para exibição direta no personagem em `http://127.0.0.1:8097`. Ao encerrar qualquer execução, liberar o lock com `node painel.cjs lock liberar`.
-- **Veracidade e compliance:** nunca inventar preços, estoque, safras, promoções ou depoimentos. Incluir `18+ · Beba com moderação` de forma discreta em toda peça.
-- **Stories 100% automatizados (`media_type=STORIES`):** a Instagram Graph API publica Stories automaticamente em segundo plano, porém **não cria stickers/figurinhas interativas** (enquetes, caixas de perguntas ou links clicáveis) e **não exibe texto de `caption`**. Por isso, **100% da mensagem e do CTA** (ex.: *"Responda no Direct"* ou *"Chame no link da bio"*) deve estar **visualmente na imagem** (dentro da área segura); **nunca** prometa enquete/adesivo clicável na arte e **nunca** coloque instruções manuais (ex.: *"Use o adesivo nativo de enquete..."*) em `LETRA-legenda.txt`.
+- **Voz:** amigo bom de mesa, direto, leve, com opinião clara (*quando abrir, com o quê comer e por que vale*). Gancho curto de 4–7 palavras na capa para parar o scroll.
+- **Clichês banidos:** **proibido** repetir *"seco — sem açúcar residual"* como carimbo automático, encher toda legenda com ficha técnica obrigatória (altitude, % de uvas, meses em barrica, *"sirva entre X °C e Y °C"*) ou colar sempre o mesmo CTA no final. Use informação técnica só quando ela ajudar de verdade quem está escolhendo na hora.
+- **Política de Preço & Promoção 10% OFF nos Stories (INEGOCIÁVEL):**
+  - **Feed e Carrossel:** **nunca** exibir preço nem valor em reais (nem na imagem, nem na legenda).
+  - **Story com valor (`story_oferta`):** sempre que citar preço de um vinho no Story, aplicar **obrigatoriamente 10% de desconto** sobre `preco_unidade` do Supabase usando exatamente `preco_unidade_brl` (*De*) e `preco_story_10off_brl` (*Por*) retornados por `node painel.cjs catalogo`, acompanhado visualmente da regra ***"Curta ou responda este Story e garanta os 10% OFF"***.
+- **Zero Quantidade de Estoque (INEGOCIÁVEL):** **nunca** informar quantidade disponível de garrafas ou unidades em nenhuma arte, slide, Story ou legenda (*proibido* *"últimas 4 garrafas"*, *"apenas 6 em estoque"* etc.). O estoque serve apenas internamente para validar `estoque > 0`.
+- **Alcance nacional:** embora o relógio operacional siga `America/Campo_Grande` e a loja tenha base em Campo Grande/MS, a `@vinhedovirtual` vende e envia para **todo o Brasil**. Por padrão, manter linguagem brasileira universal (*"no calor brasileiro"*, *"para a sua mesa"*, *"enviamos para todo o Brasil"*), citando Campo Grande/entrega local apenas pontualmente (`1–2x` por semana).
+- **Estética viva, Zero Garrafa Inventada e Zero Marca d'Água:** priorizar cenas com vida e apetite (mão servindo na taça, carne na brasa, pizza, queijos, garrafa suando gelada, varanda) em luz natural doméstica; **nunca** gerar garrafa comercial só por texto — usar sempre `acervo/garrafas/<slug>/referencia.*`, instruindo explicitamente o `image-generator` a **não copiar marca d'água `"VIVINO"`** ou logos de sites no pé do vidro.
+- **Autonomia operacional e chat único:** nunca fazer perguntas triviais de data no chat — mirar sempre o próximo dia futuro sem lote (amanhã) ou o dia explicitado no JSON da tarefa. Quando houver dúvida real ou falta de referência, registrar via `node painel.cjs perguntar ...` para exibição no personagem em `http://127.0.0.1:8097`. Ao encerrar qualquer execução, liberar o lock com `node painel.cjs lock liberar`.
+- **Veracidade e compliance:** nunca inventar preços, safras, promoções fora da regra de 10% OFF nos Stories ou depoimentos. Incluir `18+ · Beba com moderação` de forma discreta em toda peça.
+- **Stories 100% automatizados (`media_type=STORIES`):** a Graph API **não cria stickers interativos** (enquetes, caixas de perguntas ou links clicáveis) e **não exibe texto de `caption`**. Por isso, **100% da mensagem, preço promocional (quando houver) e CTA** (ex.: *"Curta ou responda este Story e garanta os 10% OFF"*, *"Responda no Direct"* ou *"Chame no link da bio"*) deve estar **visualmente na imagem** (dentro da área segura); **nunca** prometa adesivo clicável nem coloque instruções manuais em `LETRA-legenda.txt`.
 
-### Grade Semanal de Variedade
-Nunca repetir a mesma fórmula em dias seguidos:
+### Grade Semanal de Variedade ("Amigo Bom de Mesa")
+Nunca repetir a mesma fórmula ou composição em dias seguidos:
 
-- **Seg:** Carrossel educativo (`5–6` slides `4:5`) + `1–2` Stories — *Salvamentos + Envios*
-- **Ter:** Feed destaque de vinho (`4:5`) + `1` Story — *Desejo + Identidade*
-- **Qua:** Carrossel harmonização/ocasião (`5` slides `4:5`) + `1` Story CTA WhatsApp — *Envios no Direct + Conversão*
-- **Qui:** Feed mito vs verdade / dica rápida (`4:5`) + `1` Story relacionamento — *Curtidas + Retenção*
-- **Sex:** Carrossel "Escolha do fim de semana" (`4–5` slides `4:5`) + `2` Stories — *Venda fim de semana*
-- **Sáb:** Feed acolhedor pronto para entrega (`4:5`) + `1` Story lembrete — *Conversão imediata*
-- **Dom:** Sem Feed obrigatório; `1–2` Stories leves — *Aquecimento sem spam*
+- **Seg:** Carrossel "Verdade sem filtro / Erro comum" (`4–5` slides `4:5`, **sem preço**) + Story teaser de provocação/conversa no Direct — *Parar o scroll + salvamentos e envios*
+- **Ter:** Feed curadoria de amigo (*"Se você gosta de X, prova esse Y"*, `4:5`, **sem preço**) + Story oferta **10% OFF** (curta ou responda para garantir) — *Curiosidade + desejo + venda no Story*
+- **Qua:** Carrossel "Comida real + Vinho real" (pizza, churrasco, massa, queijo — `4:5`, **sem preço**) + Story oferta **10% OFF** do vinho da mesa — *Desejo imediato + envios + conversão*
+- **Qui:** Feed opinião direta / provocação leve de mesa (`4:5`, **sem preço**) + Story bate-papo rápido no Direct — *Comentários + alcance + retenção*
+- **Sex:** Carrossel "O que levar hoje: guia de fim de semana por ocasião" (`4–5` slides `4:5`, **sem preço**) + Story oferta de sexta **10% OFF** — *Salvamentos + conversão de sexta*
+- **Sáb:** Feed cena viva pronta pra abrir (comida apetitosa / mão servindo / varanda — `4:5`, **sem preço**) + Story oferta de sábado **10% OFF** — *Desejo imediato + conversão no sábado*
+- **Dom:** Sem Feed obrigatório; Story leve de almoço/conversa (sem preço) + Story oferta **10% OFF** — *Conversa de domingo + pedidos sem spam*
 
 ---
 
@@ -91,6 +96,7 @@ node painel.cjs pendencias
 node painel.cjs estacao <estacao_id> <status> "<tarefa>" [--dia=AAAA-MM-DD] [--peca=LETRA] [--progresso=0..100]
 node painel.cjs perguntar <estacao_id> "<pergunta>" [--dia=AAAA-MM-DD] [--peca=LETRA]
 node painel.cjs lock liberar
+node painel.cjs limpar-chats [--manter=CONVERSA_ID]
 
 # Salvar referência oficial de garrafa (Zero Garrafa Inventada)
 node painel.cjs salvar-referencia <slug> "<https-url>" --nome="<Nome>" --fonte="<url>"

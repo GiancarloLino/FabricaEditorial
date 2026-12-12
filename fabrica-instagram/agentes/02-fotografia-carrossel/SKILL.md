@@ -22,8 +22,12 @@ node painel.cjs lock liberar
 - Sem referência local verificada: compor cena limpa de taça/mesa **sem garrafa inventada** ou acionar `node painel.cjs perguntar 02-fotografia-carrossel "..." --dia=AAAA-MM-DD --peca=A`.
 
 ## Regras de Composição e Variedade
-- **Não repetir o mesmo molde**: alternar entre foto cheia com rodapé tipográfico, faixa superior creme/bordô, card editorial limpo e enquadramento próximo de mesa/taça.
-- **Alcance nacional na tipografia e legenda**: não inserir *"em Campo Grande"* como carimbo automático em capas, slides ou legendas; priorizar linguagem universal brasileira (*"no calor brasileiro"*, *"para a sua mesa"*, *"enviamos para todo o Brasil"*), citando Campo Grande / entrega local no mesmo dia somente quando a pauta for especificamente sobre entrega local (`1–2x` por semana).
+- **Cenas com vida e zero marca d'água `"VIVINO"`**: alternar entre comida apetitosa real (churrasco, pizza, massas, tábuas de queijo, frutos do mar), mão servindo na taça, brinde e close com garrafa suando gelada. **Sempre** pedir ao `image-generator` para omitir qualquer logotipo `"VIVINO"` do vidro da garrafa de referência.
+- **Não repetir o mesmo molde**: alternar entre `capa_impacto`, `slide_lista`, `story_oferta`, `slide_comparativo`, `slide_dica`, `capa_editorial`, `story_conversa` e `story_contemplativo`.
+- **Regras comerciais no layout**:
+  - **Feed / Carrossel**: **proibido** exibir preço ou quantidade de estoque.
+  - **Story de oferta (`story_oferta`)**: passar `selo`, `titulo`, `texto`, `precoDe` (`preco_unidade_brl`), `precoPor` (`preco_story_10off_brl`) e `cta` (`"Curta ou responda este Story e garanta os 10% OFF"`). Nunca citar quantidade em estoque.
+- **Alcance nacional na tipografia e legenda**: priorizar linguagem universal brasileira (*"para a sua mesa"*, *"enviamos para todo o Brasil"*), citando Campo Grande / entrega local apenas quando pautado pontualmente (`1–2x` por semana).
 - **Zonas seguras**:
   - Feed/Carrossel `1080x1350`: manter textos principais dentro de margem segura mínima de `64px` das bordas e evitar corte no grid quadrado central `1080x1080` na capa do Feed/Carrossel.
   - Story `1080x1920`: respeitar os primeiros `240px` do topo (avatar/nome do perfil) e os últimos `300px` da base (campo de resposta/enviar). Como a Graph API (`media_type=STORIES`) **não cria stickers interativos** (enquetes, perguntas ou links clicáveis) e **não exibe `caption`**, renderizar **100% da mensagem e do CTA** (ex.: *"Responda no Direct"* ou *"Chame no link da bio"*) dentro da zona segura da imagem — nunca escrever *"conte na enquete abaixo"* ou prometer adesivos clicáveis.

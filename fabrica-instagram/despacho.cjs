@@ -274,8 +274,77 @@ function acompanhar(db, getItem, opts = {}) {
   return { timer, verificar }
 }
 
+function resolveAutomationProjectId(sidecarId = 'vinhedo-fabrica-diaria') {
+  const fromEnv = String(process.env.FABRICA_AUTOMATION_PROJECT_ID || '').trim()
+  if (fromEnv) return fromEnv
+  try {
+    const cfgPath = path.join(os.homedir(), '.gemini', 'config', 'config.json')
+    if (!fs.existsSync(cfgPath)) return ''
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
+    return String(cfg?.sidecars?.[sidecarId]?.projectId || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+async function archiveOldAutomationChats(opts = {}) {
+  const lsAddress = String(opts.lsAddress || process.env.ANTIGRAVITY_LS_ADDRESS || '').trim()
+  const csrf = String(opts.csrf || process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim()
+  const projectId = String(opts.projectId || resolveAutomationProjectId(opts.sidecarId || 'vinhedo-fabrica-diaria') || '').trim()
+
+  if (!lsAddress || !csrf || !projectId) {
+    return { ok: false, skipped: true, arquivadas: [] }
+  }
+
+  const callConv = async (method, body) => {
+    const res = await fetch(`http://${lsAddress}/product.v1.ConversationService/${method}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Connect-Protocol-Version': '1',
+        'x-antigravity-csrf-token': csrf,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(opts.timeoutMs || 25000),
+    })
+    if (!res.ok) {
+      throw new Error(`ConversationService/${method} HTTP ${res.status}`)
+    }
+    return res.json()
+  }
+
+  const listed = await callConv('ListConversations', {
+    projectId,
+    pageSize: 50,
+    includeArchived: false,
+  })
+  const rawList = Array.isArray(listed?.conversations) ? listed.conversations : []
+  const tsOf = (c) => Date.parse(c?.state?.updateTime || c?.metadata?.createTime || '') || 0
+  const list = [...rawList].sort((a, b) => tsOf(b) - tsOf(a))
+  if (list.length <= 1) {
+    return { ok: true, projectId, mantida: list[0]?.id || null, arquivadas: [] }
+  }
+
+  const preferredKeep = String(opts.keepConversationId || process.env.ANTIGRAVITY_CONVERSATION_ID || '').trim()
+  const keepId = list.some((c) => c.id === preferredKeep) ? preferredKeep : list[0].id
+  const arquivadas = []
+
+  for (const c of list) {
+    if (!c?.id || c.id === keepId) continue
+    if (c.state?.runState === 'RUN_STATE_RUNNING') continue
+    await callConv('UpdateConversation', {
+      conversationId: c.id,
+      annotations: { archived: true },
+    })
+    arquivadas.push(c.id)
+  }
+
+  return { ok: true, projectId, mantida: keepId, arquivadas }
+}
+
 module.exports = {
   acompanhar,
+  archiveOldAutomationChats,
   dispararAntigravity,
   enviarRespostaAoAgente,
   getNextScheduledSummary,
@@ -283,4 +352,5 @@ module.exports = {
   isDueNow,
   isFutureScheduled,
   resolveAgentApi,
+  resolveAutomationProjectId,
 }

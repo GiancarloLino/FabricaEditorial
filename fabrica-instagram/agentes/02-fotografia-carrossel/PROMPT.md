@@ -27,11 +27,18 @@ node painel.cjs perguntar 02-fotografia-carrossel "<pergunta objetiva>" --dia=AA
 2. **Zero Garrafa Inventada e fidelidade fotográfica**:
    - **NUNCA gere uma garrafa de vinho com marca apenas a partir de descrição textual.**
    - Sempre que a peça exibir um vinho específico, passe obrigatoriamente o caminho do arquivo real `acervo/garrafas/<slug>/referencia.*` como **referência visual** ao `image-generator`, garantindo que formato da garrafa, cor do vidro, cápsula, brasão, fonte e rótulo frontal correspondam de forma idêntica ao produto real (com luz natural de janela e sombra de contato real, sem aspecto plástico/glossy e sem recorte duro estilo adesivo colado; nunca esconder o rótulo atrás de objetos para disfarçar falha).
-   - Se **não** existir referência verificada da garrafa em `acervo/garrafas/<slug>/referencia.*`: **não invente garrafa** — escolha entre (a) compor uma cena editorial limpa de taça/mesa **sem garrafa com marca**, ou (b) perguntar ao proprietário via `node painel.cjs perguntar 02-fotografia-carrossel "..." --dia=AAAA-MM-DD --peca=A`.
-   - Se `04-revisao-qa` ou a inspeção prévia notar qualquer desvio do rótulo, cápsula, brasão ou formato em comparação com `referencia.*`, regerar a imagem-base usando a referência oficial antes de compor.
-3. **Composição tipográfica via `node painel.cjs compor <manifest.json>`**:
-   - Usar o compositor oficial (`lib/compositor.cjs`) para aplicar títulos, corpo de texto, badge discreto `18+ · Beba com moderação`, paginação de carrossel e zonas limpas.
-   - Manter títulos, textos de slide e legendas com alcance nacional no Brasil (*"no calor brasileiro"*, *"para a sua mesa"*, *"enviamos para todo o Brasil"*), sem estampar *"em Campo Grande"* por padrão (citar Campo Grande ou entrega local no mesmo dia apenas nas `1–2` peças semanais com foco específico em entrega local).
+   - **Limpeza obrigatória de marca d'água:** muitas fotos de referência do Vivino têm um pequeno logotipo `"VIVINO"` cinza no pé da garrafa. Sempre instrua explicitamente o `image-generator` a **remover/omitir qualquer marca d'água `"VIVINO"` ou logo de site** da base do vidro.
+   - **Fotografia com vida e apetite:** priorizar cenas que dão vontade real de beber e comer (carne grelhada fatiada na tábua, pizza artesanal, queijos, frutos do mar, mão servindo o vinho na taça, gotas de condensação no branco/rosé gelado) — nunca repetir o padrão frio de garrafa isolada em mesa vazia.
+   - Se **não** existir referência verificada da garrafa em `acervo/garrafas/<slug>/referencia.*`: **não invente garrafa** — escolha entre (a) compor uma cena editorial limpa de taça/mesa/comida **sem garrafa com marca**, ou (b) perguntar ao proprietário via `node painel.cjs perguntar 02-fotografia-carrossel "..." --dia=AAAA-MM-DD --peca=A`.
+   - Se `04-revisao-qa` ou a inspeção prévia notar qualquer desvio do rótulo, cápsula, brasão ou presença de marca d'água `"VIVINO"`, regerar a imagem-base antes de compor.
+3. **Composição tipográfica e layouts modernos via `node painel.cjs compor <manifest.json>`**:
+   - Alternar ativamente os layouts de `lib/compositor.cjs` conforme o dia:
+     - **`capa_impacto`**: Feed/capa com título de gancho forte (4–7 palavras) em foto cheia viva, sem pílula engessada no topo.
+     - **`slide_lista`**: card limpo de curadoria/ranking (*"Se você gosta de X → prova esse Y"* / *"3 escolhas sem erro"*).
+     - **`story_oferta`**: vitrine 10% OFF nos Stories (`selo`, `titulo`, `texto`, `precoDe`, `precoPor`, `cta` *"Curta ou responda este Story e garanta os 10% OFF"*).
+     - Também usar quando apropriado: `capa_editorial`, `feed_editorial`, `slide_comparativo`, `slide_dica`, `slide_cta`, `story_conversa`, `story_contemplativo`.
+   - **Regras comerciais obrigatórias:** nunca incluir preços em Feed/Carrossel, nunca mencionar quantidade de estoque em nenhuma peça e, em Story com preço, usar apenas `story_oferta` com exatamente 10% OFF (`preco_unidade_brl` → `preco_story_10off_brl` do catálogo) e chamada para curtir/responder o Story.
+   - Manter alcance nacional no Brasil por padrão (*"para a sua mesa"*, *"enviamos para todo o Brasil"*).
    - Paleta oficial Vinhedo Virtual:
      - Vinho / Bordô principal: `#481724`
      - Creme / Papel acolhedor: `#f6f3ec`
@@ -39,7 +46,7 @@ node painel.cjs perguntar 02-fotografia-carrossel "<pergunta objetiva>" --dia=AA
    - Dimensões exatas:
      - **Feed (`A-feed.jpg`)**: `1080 x 1350` (`4:5`)
      - **Carrossel (`A-slide-01.jpg`, `A-slide-02.jpg`, ...)**: `1080 x 1350` (`4:5`)
-     - **Story (`C-story.jpg`, `D-story.jpg`, ...)**: `1080 x 1920` (`9:16`), com **100% da mensagem e do CTA** (ex.: *"Responda no Direct"* ou *"Chame no link da bio"*) renderizados visualmente dentro da área segura da imagem. Como a Graph API (`media_type=STORIES`) **não cria stickers interativos** (enquetes, caixas de perguntas ou links clicáveis) e **não exibe `caption`**, **nunca** escreva *"conte na enquete abaixo"* ou prometa adesivos clicáveis na arte.
+     - **Story (`B-story.jpg`, `C-story.jpg`, ...)**: `1080 x 1920` (`9:16`), respeitando a área segura e mantendo 100% da mensagem/preço/CTA na imagem (sem promessa de sticker clicável).
 4. **Organização do lote**:
    - Trabalhar em pasta temporária de trabalho e, ao finalizar, gravar no lote `lotes/AAAA-MM-DD/` com `lote.json` e `LETRA-legenda.txt` válidos, variando layouts entre dias e slides.
    - Para **Story**, o arquivo `<ID>-legenda.txt` deve conter **apenas** a transcrição limpa do texto da imagem + `18+ · Beba com moderação.` (usado para indexação/acessibilidade/pré-aprovação, nunca publicado como `caption` pela Graph API e nunca contendo instruções manuais como *"Use o adesivo nativo de enquete..."*).

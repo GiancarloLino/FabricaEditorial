@@ -1,0 +1,23 @@
+{
+  "conta": "@vinhedovirtual",
+  "pecas": {
+    "A": {
+      "formato": "Feed",
+      "hora": "11:30",
+      "titulo": "Vai fazer carne hoje? Esquece o óbvio.",
+      "vinho": "ANGELICA ZAPATA CABERNET FRANC",
+      "objetivo": "Desejo imediato e salvamentos na mesa de sábado (sem preço)",
+      "cenario": "Mesa de sábado com mão pegando taça e corte grelhado na tábua",
+      "arquivo": "A-feed.jpg"
+    },
+    "B": {
+      "formato": "Story",
+      "hora": "16:30",
+      "titulo": "Angélica Zapata Cabernet Franc · 10% OFF no Story",
+      "vinho": "ANGELICA ZAPATA CABERNET FRANC",
+      "objetivo": "Conversão de sábado com 10% OFF ao curtir ou responder o Story",
+      "cenario": "Varanda dourada com garrafa, taça e petiscos de queijo e carne",
+      "arquivo": "B-story.jpg"
+    }
+  }
+}

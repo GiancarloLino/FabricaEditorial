@@ -12,10 +12,10 @@ const WEEKLY_MATRIX = [
     nome: 'Domingo',
     feedObrigatorio: false,
     pecas: [
-      { id: 'A', formato: 'Story', horario: '11:30', papel: 'Story leve de domingo / bastidor ou conversa no Direct' },
-      { id: 'B', formato: 'Story', horario: '18:30', papel: 'Story de fechamento suave da semana' },
+      { id: 'A', formato: 'Story', horario: '11:30', papel: 'Story leve de almoço / conversa no Direct (sem preço)' },
+      { id: 'B', formato: 'Story', horario: '18:30', papel: 'Story oferta 10% OFF (curta ou responda para garantir)' },
     ],
-    objetivoAlgoritmo: 'Manter conta aquecida sem spam de feed',
+    objetivoAlgoritmo: 'Conversa de domingo + pedidos sem spam de feed',
   },
   {
     diaSemana: 1,
@@ -23,10 +23,10 @@ const WEEKLY_MATRIX = [
     nome: 'Segunda',
     feedObrigatorio: true,
     pecas: [
-      { id: 'A', formato: 'Carrossel', horario: '18:30', papel: 'Carrossel educativo (5–6 slides): dúvida prática de iniciante' },
-      { id: 'B', formato: 'Story', horario: '12:00', papel: 'Story teaser da dúvida do dia' },
+      { id: 'A', formato: 'Carrossel', horario: '18:30', papel: 'Carrossel "Verdade sem filtro / Erro comum" (4–5 slides, sem preço)' },
+      { id: 'B', formato: 'Story', horario: '12:00', papel: 'Story teaser de provocação/conversa no Direct' },
     ],
-    objetivoAlgoritmo: 'Salvamentos + Envios no Direct (alcançar não seguidores)',
+    objetivoAlgoritmo: 'Parar o scroll + salvamentos e envios no Direct',
   },
   {
     diaSemana: 2,
@@ -34,10 +34,10 @@ const WEEKLY_MATRIX = [
     nome: 'Terça',
     feedObrigatorio: true,
     pecas: [
-      { id: 'A', formato: 'Feed', horario: '18:30', papel: 'Feed imagem única editorial: história/origem de 1 rótulo real' },
-      { id: 'B', formato: 'Story', horario: '12:30', papel: 'Story detalhe contemplativo do rótulo ou cenário' },
+      { id: 'A', formato: 'Feed', horario: '18:30', papel: 'Feed curadoria de amigo ("Se você gosta de X, prova esse Y", sem preço)' },
+      { id: 'B', formato: 'Story', horario: '12:30', papel: 'Story oferta 10% OFF (curta ou responda para garantir)' },
     ],
-    objetivoAlgoritmo: 'Desejo pelo produto + identidade de marca',
+    objetivoAlgoritmo: 'Curiosidade + desejo pelo rótulo + venda no Story',
   },
   {
     diaSemana: 3,
@@ -45,10 +45,10 @@ const WEEKLY_MATRIX = [
     nome: 'Quarta',
     feedObrigatorio: true,
     pecas: [
-      { id: 'A', formato: 'Carrossel', horario: '18:30', papel: 'Carrossel harmonização/ocasião (5 slides): calor brasileiro e mesa real' },
-      { id: 'B', formato: 'Story', horario: '19:30', papel: 'Story com chamada para o link da bio (WhatsApp)' },
+      { id: 'A', formato: 'Carrossel', horario: '18:30', papel: 'Carrossel "Comida real + Vinho real" (pizza, churrasco, massa, queijo — sem preço)' },
+      { id: 'B', formato: 'Story', horario: '19:30', papel: 'Story oferta 10% OFF do vinho da mesa (curta ou responda para garantir)' },
     ],
-    objetivoAlgoritmo: 'Envios no Direct + intenção de compra',
+    objetivoAlgoritmo: 'Desejo imediato + envios no Direct + conversão',
   },
   {
     diaSemana: 4,
@@ -56,10 +56,10 @@ const WEEKLY_MATRIX = [
     nome: 'Quinta',
     feedObrigatorio: true,
     pecas: [
-      { id: 'A', formato: 'Feed', horario: '18:30', papel: 'Feed mito vs. verdade ou dica visual direta em 3 segundos' },
-      { id: 'B', formato: 'Story', horario: '12:30', papel: 'Story de conversa convidando a responder no Direct' },
+      { id: 'A', formato: 'Feed', horario: '18:30', papel: 'Feed opinião direta / provocação leve de mesa (sem preço)' },
+      { id: 'B', formato: 'Story', horario: '12:30', papel: 'Story bate-papo rápido convidando a responder no Direct' },
     ],
-    objetivoAlgoritmo: 'Curtidas por alcance + tempo de leitura',
+    objetivoAlgoritmo: 'Comentários, alcance orgânico e retenção',
   },
   {
     diaSemana: 5,
@@ -67,10 +67,10 @@ const WEEKLY_MATRIX = [
     nome: 'Sexta',
     feedObrigatorio: true,
     pecas: [
-      { id: 'A', formato: 'Carrossel', horario: '17:30', papel: 'Carrossel "Escolha do fim de semana" (4–5 slides): comparativo de rótulos em estoque' },
-      { id: 'B', formato: 'Story', horario: '19:00', papel: 'Story de pedido para o fim de semana (link na bio)' },
+      { id: 'A', formato: 'Carrossel', horario: '17:30', papel: 'Carrossel "O que levar hoje: guia de fim de semana por ocasião" (sem preço)' },
+      { id: 'B', formato: 'Story', horario: '19:00', papel: 'Story oferta de sexta 10% OFF (curta ou responda para garantir)' },
     ],
-    objetivoAlgoritmo: 'Conversão e vendas no pico do fim de semana',
+    objetivoAlgoritmo: 'Salvamentos + intenção de compra no pico de sexta',
   },
   {
     diaSemana: 6,
@@ -78,12 +78,24 @@ const WEEKLY_MATRIX = [
     nome: 'Sábado',
     feedObrigatorio: true,
     pecas: [
-      { id: 'A', formato: 'Feed', horario: '11:30', papel: 'Feed acolhedor de mesa/varanda pronto para abrir no fim de semana (envio Brasil)' },
-      { id: 'B', formato: 'Story', horario: '16:30', papel: 'Story de pedido para o fim de semana (envio Brasil e entrega local)' },
+      { id: 'A', formato: 'Feed', horario: '11:30', papel: 'Feed cena viva pronta pra abrir (comida apetitosa / mão servindo / varanda — sem preço)' },
+      { id: 'B', formato: 'Story', horario: '16:30', papel: 'Story oferta de sábado 10% OFF (curta ou responda para garantir)' },
     ],
-    objetivoAlgoritmo: 'Conversão imediata de sábado',
+    objetivoAlgoritmo: 'Desejo imediato + conversão no sábado',
   },
 ]
+
+function calcularPrecoStory10Off(precoUnidade) {
+  const n = Number(precoUnidade)
+  if (!Number.isFinite(n) || n <= 0) return null
+  return Math.round(n * 0.9 * 100) / 100
+}
+
+function formatBrl(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return null
+  return 'R$ ' + n.toFixed(2).replace('.', ',')
+}
 
 function slugifyWine(name) {
   return String(name || '')
@@ -201,6 +213,7 @@ async function consultarCatalogo(rootDir, db, diaAlvo = null) {
     .map((v) => {
     const slug = slugifyWine(v.nome)
     const matchLocal = acervo.garrafas.get(slug) || null
+    const precoStory10Off = calcularPrecoStory10Off(v.preco_unidade)
     return {
       id: v.id,
       nome: v.nome,
@@ -209,6 +222,9 @@ async function consultarCatalogo(rootDir, db, diaAlvo = null) {
       tipo_vinho: v.tipo_vinho || null,
       uva: v.uva || null,
       preco_unidade: v.preco_unidade || null,
+      preco_unidade_brl: formatBrl(v.preco_unidade),
+      preco_story_10off: precoStory10Off,
+      preco_story_10off_brl: formatBrl(precoStory10Off),
       temFotoLocal: Boolean(matchLocal?.temFotoLocal),
       caminhoFoto: matchLocal?.caminhoFoto || null,
       temFichaGoogle: Boolean(matchLocal?.temFicha),
@@ -232,8 +248,10 @@ async function consultarCatalogo(rootDir, db, diaAlvo = null) {
 module.exports = {
   DEFAULT_SUPABASE_URL,
   WEEKLY_MATRIX,
+  calcularPrecoStory10Off,
   consultarCatalogo,
   fetchVinhosSupabase,
+  formatBrl,
   gradeSemanalParaData,
   listarAcervoLocal,
   slugifyWine,

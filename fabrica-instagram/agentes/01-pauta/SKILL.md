@@ -22,33 +22,33 @@ node painel.cjs perguntar 01-pauta "<pergunta>" --dia=AAAA-MM-DD
 node painel.cjs lock liberar
 ```
 
-## Critérios de Seleção Editorial
-- **Regra da clareza ("depois de ver isso, eu sei como...")**:
-  - Bom: *"Vinho seco é amargo? Não — seco só quer dizer sem açúcar residual."*
-  - Ruim: *"Conheça o terroir elegante de Mendoza com taninos sedosos."*
-- **Rodízio de cenários** (`acervo/cenarios/CATALOGO_CENARIOS.md`):
-  - `01` Mesa posta de jantar
-  - `02` Aparador de madeira / parede bege
-  - `03` Mesa rústica com limões (brancos, rosés, espumantes, laranja)
-  - `04` Varanda de fim de tarde (conversa, clima quente brasileiro)
-  - `05` Close editorial de taça (educativo, aromas, abertura de carrossel)
+## Critérios de Seleção Editorial ("Amigo Bom de Mesa")
+- **Gancho que para o scroll (4–7 palavras, zero cara de apostila)**:
+  - Bom: *"Vai fazer carne hoje? Esquece o óbvio."* / *"3 tintos que valem cada centavo"* / *"Se você curte Malbec, prova esse aqui"*
+  - Ruim: *"Conheça o terroir elegante de altitude de Mendoza"* / *"Branco seco — sem açúcar residual"*
+- **Cenas com vida real (pedir para `02-fotografia-carrossel`)**:
+  - Alternar entre comida apetitosa real (churrasco/bife fatiado, pizza, massa, tábuas de queijo, frutos do mar), ação natural (mão servindo na taça, brinde), gotas geladas e mesa com amigos — nunca repetir garrafa parada em mesa vazia todo dia.
+- **Regras comerciais obrigatórias**:
+  - **Feed e Carrossel:** **ZERO preço**.
+  - **Story de oferta (`story_oferta`):** usar exatamente `preco_unidade_brl` (*De*) e `preco_story_10off_brl` (*Por*) do `catalogo` (10% OFF automático) + mecânica ***"Curta ou responda este Story e garanta os 10% OFF"***.
+  - **Zero quantidade de estoque:** nunca escrever *"últimas X garrafas"* ou número de unidades.
+- **Variedade de texto e CTA**:
+  - Legenda curta, direta e humana: quando abrir, com que comida casa, por que você escolheria essa garrafa hoje. Nada de repetir *"seco — sem açúcar residual"*, % de uva ou temperatura em °C como carimbo automático.
+  - Alternar CTAs (*"Marca quem vai dividir a garrafa"*, *"Salva pro fim de semana"*, *"Manda no Direct qual é o prato de hoje"*, *"Chama no link da bio"*).
 - **Alcance nacional (padrão Brasil)**:
-  - A loja tem base em Campo Grande/MS e horário em `America/Campo_Grande`, mas atende e envia para todo o Brasil (*"para quem quiser comprar de fora"*).
-  - Por padrão, escrever ganchos, slides e legendas com apelo brasileiro universal (*"no calor brasileiro"*, *"para a sua mesa"*, *"enviamos para todo o Brasil"*), sem forçar *"em Campo Grande"* em toda peça.
-  - Mencionar Campo Grande ou entrega local no mesmo dia apenas pontualmente (`1–2` vezes por semana, quando a peça tratar especificamente de entrega local), nunca como carimbo obrigatório.
+  - Pôr padrão universal no Brasil (*"para a sua mesa"*, *"enviamos para todo o Brasil"*); citar Campo Grande/entrega local apenas pontualmente (`1–2x` por semana).
 - **Estrutura do Carrossel (`4:5`)**:
-  - Slide 1 (Capa): gancho curto (até 7 palavras) + foto real atraente.
-  - Slides intermediários (`2..N-1`): 1 ideia prática por slide, texto escaneável (máx. 18–25 palavras), progressão clara.
-  - Último slide: síntese prática + CTA coerente com o objetivo do dia + espaço para `18+ · Beba com moderação`.
+  - Slide 1 (`capa_impacto` ou `capa_editorial`): gancho forte (4–7 palavras) sobre foto viva, sem poluição visual.
+  - Slides intermediários (`2..N-1`): alternar `slide_lista` (curadoria/comparação por ocasião), `slide_comparativo` e `slide_dica` escaneável (máx. 18–25 palavras por slide).
+  - Último slide (`slide_cta`): fechamento direto + chamada para conversa/salvamento/Direct + `18+ · Beba com moderação`.
 - **Stories (`1080x1920`)**:
-  - Como a Graph API (`media_type=STORIES`) **não cria stickers interativos** (enquete, caixa de perguntas ou link clicável) e **não exibe `caption`**, pautar 100% da mensagem e do CTA dentro da imagem (na zona segura), usando CTAs compatíveis com automação (ex.: *"Responda no Direct"* ou *"Chame no link da bio"*). Nunca pautar *"conte na enquete abaixo"*, promessas de adesivos clicáveis nem instruções manuais em `<ID>-legenda.txt` (que deve conter apenas a transcrição limpa da imagem + `18+ · Beba com moderação.`).
+  - Para ofertas, pautar layout `story_oferta` com 10% OFF (`preco_unidade_brl` → `preco_story_10off_brl`) e CTA *"Curta ou responda este Story e garanta os 10% OFF"*. Para conversa sem oferta, usar `story_conversa` / `story_contemplativo`. Nunca prometer sticker clicável nem pôr instruções manuais em `<ID>-legenda.txt`.
 
 ## Checklist de Passagem para `02-fotografia-carrossel`
-- [ ] Dia-alvo definido automaticamente (próximo dia futuro sem lote / amanhã, ou dia pedido no JSON) sem perguntas triviais de data no chat?
-- [ ] Dia da semana confere com a matriz semanal?
-- [ ] Vinho conferido em `node painel.cjs catalogo` (`temFotoLocal` verificado; se era `false`, foto oficial baixada via `salvar-referencia` a partir de `vivino.com`, vinícola ou importadora confiável e inspecionada com `read_file`) e validado no produtor?
-- [ ] Nenhuma repetição de vinho, abertura, cenário ou fórmula nos últimos 7 dias?
-- [ ] Horários definidos no fuso `America/Campo_Grande` sem colisão com peças existentes?
-- [ ] Nenhuma informação inventada (preço, safra, estoque, depoimento)?
-- [ ] Alcance nacional preservado por padrão (sem forçar "em Campo Grande", salvo nas `1–2` peças semanais focadas em entrega local)?
-- [ ] Fontes registradas no briefing para auditoria do QA (`04-revisao-qa`)?
+- [ ] Dia-alvo definido automaticamente sem perguntas triviais de data?
+- [ ] Dia da semana segue a nova grade "Amigo bom de mesa"?
+- [ ] Preço omitido no Feed/Carrossel e calculado com **10% OFF exato + regra "curta ou responda"** no Story de oferta?
+- [ ] Zero menção a quantidades de estoque em qualquer texto?
+- [ ] Zero clichês robóticos (*"seco — sem açúcar residual"*, ficha técnica engessada)?
+- [ ] Vinho conferido em `node painel.cjs catalogo` (`temFotoLocal` verificado; se faltava, baixado via `salvar-referencia` e conferido com `read_file`)?
+- [ ] Cena viva (comida/ação/mesa real) variada em relação aos últimos 7 dias?

@@ -1,0 +1,23 @@
+{
+  "conta": "@vinhedovirtual",
+  "pecas": {
+    "A": {
+      "formato": "Story",
+      "hora": "11:30",
+      "titulo": "Qual é o prato do seu domingo?",
+      "vinho": "Almoço de domingo à mesa (sem garrafa específica)",
+      "objetivo": "Conversa de domingo no Direct + recomendação personalizada (sem preço)",
+      "cenario": "Mesa de madeira ao sol de domingo com massa artesanal ao molho de tomate, manjericão e taça de rosé",
+      "arquivo": "A-story.jpg"
+    },
+    "B": {
+      "formato": "Story",
+      "hora": "18:30",
+      "titulo": "Alma Negra · 10% OFF no Story",
+      "vinho": "ALMA NEGRA",
+      "objetivo": "Conversão de domingo com 10% OFF ao curtir ou responder o Story",
+      "cenario": "Mesa de madeira escura no fim de tarde com Alma Negra, taça de tinto, queijos curados e azeitonas",
+      "arquivo": "B-story.jpg"
+    }
+  }
+}

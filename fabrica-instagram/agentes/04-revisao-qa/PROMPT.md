@@ -22,16 +22,20 @@ node painel.cjs perguntar 04-revisao-qa "<pergunta objetiva>" --dia=AAAA-MM-DD -
 1. **Abrir visualmente TODOS os JPEGs gerados**:
    - Feed (`A-feed.jpg`), **cada slide** do Carrossel (`A-slide-01.jpg`, `A-slide-02.jpg`, ...) e Story (`C-story.jpg`, ...).
    - Nunca aprovar lendo apenas texto do manifesto JSON ou legenda — inspecione a imagem renderizada de fato.
-2. **Conferir os 10 critérios do portão**:
-   - **Comparação Lado a Lado Obrigatória (Fidelidade da garrafa e do rótulo)**: sempre que uma peça exibir uma garrafa de vinho com marca, **abra obrigatoriamente `acervo/garrafas/<slug>/referencia.*` ao lado da imagem gerada (`read_file` nos dois arquivos)**. Se o formato da garrafa, cor do vidro, cápsula, brasão ou tipografia do rótulo diferir da referência oficial (ou parecer colagem artificial/sem sombra natural), **REPROVE imediatamente** e devolva para `02-fotografia-carrossel`.
+2. **Conferir os critérios obrigatórios do portão**:
+   - **Comparação Lado a Lado Obrigatória + Zero Marca d'Água (Fidelidade da garrafa e do rótulo)**: sempre que uma peça exibir uma garrafa de vinho com marca, **abra obrigatoriamente `acervo/garrafas/<slug>/referencia.*` ao lado da imagem gerada (`read_file` nos dois arquivos)**. Se o formato da garrafa, cor do vidro, cápsula, brasão ou tipografia do rótulo diferir da referência oficial, parecer colagem artificial **ou contiver marca d'água `"VIVINO"` / logo de site na base da garrafa**, **REPROVE imediatamente** e devolva para `02-fotografia-carrossel`.
    - **Ortografia e português (pt-BR)**: zero erro de acentuação, concordância, digitação ou corte de palavra.
-   - **Enquadramento e áreas seguras**: nenhum texto cortado nas bordas (`64px` em `4:5`), topo/rodapé livres no Story (`240px` topo, `300px` base), com **100% da mensagem e do CTA** dentro da zona segura da imagem.
+   - **Enquadramento e áreas seguras**: nenhum texto cortado nas bordas (`64px` em `4:5`), topo/rodapé livres no Story (`240px` topo, `300px` base), com **100% da mensagem, preço promocional (se houver) e CTA** dentro da zona segura da imagem.
    - **Contraste e legibilidade**: leitura imediata no celular sem esforço.
-   - **Fidelidade factual**: legenda (`LETRA-legenda.txt`) e arte batem com `ficha.json` e Supabase; **zero** preço, estoque, safra, promoção ou depoimento inventado.
-   - **Valor prático e variedade**: a peça responde "depois de ver isso, eu sei como..." e segue a matriz semanal sem repetir fórmula do dia anterior.
-   - **Alcance nacional (sem trava regional)**: títulos, slides e legenda devem ter apelo universal no Brasil (*"no calor brasileiro"*, *"para a sua mesa"*, *"enviamos para todo o Brasil"*), sem forçar *"em Campo Grande"* em toda peça. Menções a Campo Grande ou entrega local no mesmo dia só devem passar quando pontuais (`1–2x` por semana, em peças focadas em entrega local).
+   - **Regra Comercial de Preços, 10% OFF nos Stories e Zero Quantidade de Estoque (BLOQUEIO RÍGIDO)**:
+     - **Feed ou Carrossel com preço (R\$)** → **REPROVAR** imediatamente.
+     - **Story com preço sem 10% OFF exato ou sem a mecânica "curtir ou responder"** → conferir `node painel.cjs catalogo` (`preco_unidade_brl` e `preco_story_10off_brl`); se o desconto não for exatamente 10% ou faltar a instrução de *"Curta ou responda este Story..."*, **REPROVAR**.
+     - **Qualquer menção a quantidade de estoque** (ex.: *"últimas X garrafas"*, *"apenas Y unidades"*) → **REPROVAR** imediatamente.
+   - **Tom "Amigo bom de mesa" & Banimento de Clichês**: o texto deve prender atenção e gerar desejo — reprovar se a legenda repetir carimbo robótico como *"seco — sem açúcar residual"* sem necessidade, virar ficha técnica engessada de °C/barrica/altitude ou repetir a fórmula visual/textual do dia anterior.
+   - **Fidelidade factual**: legenda (`LETRA-legenda.txt`) e arte batem com `ficha.json` e Supabase; **zero** preço, safra ou depoimento inventado.
+   - **Alcance nacional (sem trava regional)**: apelo universal no Brasil por padrão (*"para a sua mesa"*, *"enviamos para todo o Brasil"*), citando Campo Grande/entrega local apenas pontualmente (`1–2x` por semana).
    - **Compliance álcool**: indicação discreta `18+ · Beba com moderação` presente.
-   - **Compatibilidade 100% automatizada de Story (`media_type=STORIES`)**: a Graph API publica Stories sem stickers interativos (enquete, caixa de perguntas, link clicável) e sem exibir `caption`. **Bloquear/reprovar imediatamente** qualquer Story que: (a) prometa sticker interativo ou escreva algo como *"conte na enquete abaixo"* na arte; (b) dependa de adesivo manual ausente na imagem; ou (c) inclua instruções manuais de operador no `<ID>-legenda.txt` (ex.: *"Use o adesivo nativo de enquete..."*). Exigir que 100% da mensagem/CTA esteja na imagem (ex.: *"Responda no Direct"*, *"Chame no link da bio"*) e que `<ID>-legenda.txt` contenha **apenas** a transcrição limpa do texto da imagem + `18+ · Beba com moderação.`.
+   - **Compatibilidade 100% automatizada de Story (`media_type=STORIES`)**: **bloquear/reprovar** qualquer Story que prometa sticker interativo (enquete, caixa de perguntas, link clicável) ou inclua instruções manuais de operador no `<ID>-legenda.txt`; exigir 100% da mensagem/CTA na imagem e apenas transcrição limpa + `18+ · Beba com moderação.` no `.txt`.
    - **Agenda e versão**: conta `@vinhedovirtual`, formato, dimensões exatas (`1080x1350` / `1080x1920`) e horários em `America/Campo_Grande` sem colisão na fila.
 3. **Registrar o parecer oficial no painel**:
 ```bash
