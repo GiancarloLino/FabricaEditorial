@@ -6,7 +6,16 @@ const { promisify } = require('node:util')
 
 const { localDateTime, CLOCK_PATTERN } = require('./lib/lotes.cjs')
 const { publicarNoInstagram } = require('./lib/publicador.cjs')
-const { getConfig, setConfig } = require('./lib/db.cjs')
+const {
+  acquireProductionLock,
+  claimNextWeeklyDay,
+  completeWeeklyDay,
+  getConfig,
+  getProductionLock,
+  getWeeklyQueue,
+  releaseProductionLock,
+  setConfig,
+} = require('./lib/db.cjs')
 const {
   agendarNaNuvem,
   buscarStatusNuvem,
@@ -269,6 +278,8 @@ function acompanhar(db, getItem, opts = {}) {
   const markCloudLocal =
     opts.registrarAgendamentoNuvemLocal ||
     ((item, registro, agendadoPara) => registrarAgendamentoNuvemLocal(db, item, registro, agendadoPara))
+  const listItemsForDay = opts.listItemsForDay || (() => [])
+  const avancarFilaSemanal = opts.avancarFilaSemanal !== false
   const intervalMs = Number(opts.intervalMs) || 15000
 
   let activeRun = null
@@ -425,6 +436,67 @@ function acompanhar(db, getItem, opts = {}) {
               logNivel: 'erro',
             })
             onEvent({ tipo: 'lote', acao: 'erro-publicacao', dia: item.dia, id: item.id, erro: err.message })
+          }
+        }
+      }
+
+      // 3. Avanço sequencial da fila semanal
+      if (avancarFilaSemanal) {
+        let filaSemanal = getWeeklyQueue(db)
+        if (filaSemanal.ativa) {
+          let changed = false
+          for (const entry of filaSemanal.dias) {
+            if (entry.status === 'pendente' || entry.status === 'em_andamento') {
+              if (listItemsForDay(entry.dia).length >= 2) {
+                completeWeeklyDay(db, entry.dia, 'concluido')
+                changed = true
+              }
+            }
+          }
+          if (changed) {
+            onEvent({ tipo: 'fila-semanal' })
+            filaSemanal = getWeeklyQueue(db)
+          }
+
+          if (!getProductionLock(db)) {
+            let staleClosed = false
+            for (const entry of filaSemanal.dias) {
+              if (entry.status === 'em_andamento') {
+                completeWeeklyDay(db, entry.dia, 'erro', 'Produção encerrada sem concluir 2 peças.')
+                staleClosed = true
+              }
+            }
+            if (staleClosed) {
+              onEvent({ tipo: 'fila-semanal' })
+            }
+
+            if (process.env.FABRICA_DISABLE_DISPATCH !== '1' || typeof opts.enviar === 'function') {
+              const next = claimNextWeeklyDay(db)
+              if (next) {
+                const lockRes = acquireProductionLock(db, { dia: next.dia, origem: 'fila-semanal', ttlSec: 900 })
+                if (lockRes.ok) {
+                  updateStation('01-pauta', {
+                    status: 'trabalhando',
+                    tarefa: `Fila semanal: iniciando lote (${next.dia})`,
+                    diaAtual: next.dia,
+                    progresso: 10,
+                  })
+                  try {
+                    await enviar('produzir-lote', `Vinhedo · produzir-lote (${next.dia})`, {
+                      acao: 'produzir-lote',
+                      estacao: '01-pauta',
+                      dia: next.dia,
+                      modo: cfg.modo_operacao,
+                      origem: 'fila-semanal',
+                    })
+                  } catch (err) {
+                    releaseProductionLock(db)
+                    completeWeeklyDay(db, next.dia, 'erro', err.message)
+                  }
+                  onEvent({ tipo: 'fila-semanal' })
+                }
+              }
+            }
           }
         }
       }

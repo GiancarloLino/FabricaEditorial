@@ -134,6 +134,7 @@ function renderShell({ token, snapshot, notice = '' }) {
 
     <main class="workspace-main">
       <div id="global-banner" class="global-banner" role="alert" hidden></div>
+      <div id="cloud-alerts-bar" class="cloud-alerts-bar" hidden aria-label="Alertas da operação em nuvem"></div>
 
       <section class="studio-section" aria-label="Chão da Fábrica Editorial">
         <div class="studio-scroll-wrap">
@@ -160,9 +161,12 @@ function renderShell({ token, snapshot, notice = '' }) {
           <h2 class="section-kicker">Grade semanal · Seg–Dom</h2>
           <span id="catalog-summary" class="catalog-summary">Sincronizando catálogo...</span>
         </div>
+        <div id="weekly-batch-bar" class="weekly-batch-bar" aria-label="Produção em lote semanal"></div>
         <div id="weekly-strip" class="weekly-strip"></div>
         <div id="weekly-detail" class="weekly-detail"></div>
       </section>
+
+      <section id="metrics-section" class="metrics-section" aria-label="Desempenho no Instagram"></section>
 
       <section class="desk-section" aria-label="Mesa de aprovação e histórico">
         <div class="desk-toolbar">

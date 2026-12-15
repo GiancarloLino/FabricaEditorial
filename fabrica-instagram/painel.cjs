@@ -11,9 +11,14 @@ loadEnv(root)
 
 const {
   acquireProductionLock,
+  cancelWeeklyQueue,
+  claimNextWeeklyDay,
+  completeWeeklyDay,
   computeDbWatermark,
+  enqueueWeeklyDays,
   getConfig,
   getProductionLock,
+  getWeeklyQueue,
   openDb,
   releaseProductionLock,
   resolveDbPath,
@@ -45,17 +50,25 @@ const {
   listItems,
   localDateTime,
   recordQa,
+  updatePieceFields,
 } = require('./lib/lotes.cjs')
 const { consultarCatalogo, gradeSemanalParaData } = require('./lib/catalogo.cjs')
 const { renderBatch } = require('./lib/compositor.cjs')
+const { getVideoCapability, renderReelFromManifest } = require('./lib/video.cjs')
 const { getIntegrationHealth, publicarNoInstagram, testarConexoes } = require('./lib/publicador.cjs')
+const { createCliRunner } = require('./lib/cli.cjs')
 const {
   agendarNaNuvem,
+  assertNaoPublicandoNaNuvem,
+  atualizarAgendamentoNaNuvem,
   buscarStatusNuvem,
   cancelarNaNuvem,
   cloudSchedulingEnabled,
+  listarAlertasNuvem,
+  marcarAlertaLidoNaNuvem,
   registrarAgendamentoNuvemLocal,
 } = require('./lib/nuvem.cjs')
+const { obterResumoMetricas, sincronizarMetricasAgora } = require('./lib/metricas.cjs')
 const {
   baixarReferenciaUrl,
   findReferenceImage,
@@ -95,6 +108,30 @@ function resolveNextTargetDay(clock = localDateTime()) {
     return tomorrow
   }
   return today
+}
+
+function listItemsForDaySafe(dia) {
+  return days(lotsDir).includes(dia) ? listItems(db, lotsDir, dia) : []
+}
+
+function resolveNextMissingDays(count = 3, clock = localDateTime()) {
+  const n = Math.max(1, Math.min(7, Number(count) || 3))
+  const [today, now] = clock
+  const queue = getWeeklyQueue(db)
+  const activeSet = new Set(
+    (queue.dias || [])
+      .filter((d) => d.status === 'pendente' || d.status === 'em_andamento')
+      .map((d) => d.dia)
+  )
+  const selected = []
+  for (let offset = 0; offset <= 21 && selected.length < n; offset++) {
+    if (offset === 0 && now >= '18:00') continue
+    const candidate = addDaysIso(today, offset)
+    if (activeSet.has(candidate)) continue
+    if (listItemsForDaySafe(candidate).length >= 2) continue
+    selected.push(candidate)
+  }
+  return selected
 }
 
 function computeLotsSignature(dir) {
@@ -191,6 +228,7 @@ function buildSnapshot(selectedDay = null, history = false) {
     config: getConfig(db),
     saude: getIntegrationHealth(),
     producaoAtiva: getProductionLock(db),
+    filaSemanal: getWeeklyQueue(db),
     proximoDiaAlvo: resolveNextTargetDay(clock),
     perguntasAbertasTotal,
     proximaPublicacao: getNextScheduledSummary(allActiveItems.length ? allActiveItems : items, clock),
@@ -332,6 +370,30 @@ function createAppServer(port, opts = {}) {
       if (req.method === 'GET' && url.pathname === '/api/catalogo') {
         const cat = await consultarCatalogo(root, db, url.searchParams.get('dia'))
         return sendJson(200, cat)
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/alertas') {
+        const alertas = await listarAlertasNuvem().catch(() => [])
+        return sendJson(200, {
+          ok: true,
+          alertas,
+          webhookConfigurado: Boolean((process.env.FABRICA_ALERT_WEBHOOK_URL || '').trim()),
+        })
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/metricas') {
+        const out = await obterResumoMetricas({ includeAccount: true }).catch((err) => ({
+          ok: false,
+          habilitado: false,
+          erro: err.message,
+          totalPosts: 0,
+          mediaLikes: 0,
+          mediaComentarios: 0,
+          topPosts: [],
+          porFormato: [],
+          melhoresVinhos: [],
+        }))
+        return sendJson(200, out)
       }
 
       if (req.method === 'GET' && url.pathname === '/api/acervo/garrafas') {
@@ -578,8 +640,20 @@ function createAppServer(port, opts = {}) {
           if (data.modo_operacao !== undefined) config = setConfig(db, 'modo_operacao', data.modo_operacao)
           if (data.pausada !== undefined) config = setConfig(db, 'pausada', data.pausada)
           if (data.horario_producao !== undefined) config = setConfig(db, 'horario_producao', data.horario_producao)
-          bus.emit('evento', { tipo: 'config', config })
-          return sendJson(200, { ok: true, config })
+          if (data.video_fase2 !== undefined) {
+            config = setConfig(db, 'video_fase2', data.video_fase2)
+            updateStationActivity(db, '03-video', {
+              status: config.video_fase2 === 'true' ? 'ocioso' : 'standby',
+              tarefa:
+                config.video_fase2 === 'true'
+                  ? 'Fase 2 ativa · Pronta para compor Reels (12–20s)'
+                  : 'Fase 2 · Aguardando liberação de vídeo',
+              progresso: 0,
+            })
+          }
+          const estacoes = getStationsState(db)
+          bus.emit('evento', { tipo: 'config', config, estacoes })
+          return sendJson(200, { ok: true, config, estacoes })
         }
 
         if (url.pathname === '/api/executar') {
@@ -625,11 +699,104 @@ function createAppServer(port, opts = {}) {
           return sendJson(200, { ok: true, diaAlvo, dispatch })
         }
 
+        if (url.pathname === '/api/produzir-semana') {
+          const cfg = getConfig(db)
+          insist(cfg.pausada !== 'true', 'Fábrica pausada. Retome a operação antes de enfileirar lotes.')
+          const targetDays = Array.isArray(data.listaDias) && data.listaDias.length
+            ? data.listaDias.slice(0, 7)
+            : resolveNextMissingDays(data.dias || 3)
+          insist(targetDays.length > 0, 'Todos os próximos dias já possuem lotes completos ou já estão na fila.')
+
+          enqueueWeeklyDays(db, targetDays)
+          let dispatch = null
+          if (!getProductionLock(db)) {
+            const next = claimNextWeeklyDay(db)
+            if (next) {
+              const lockRes = acquireProductionLock(db, { dia: next.dia, origem: 'fila-semanal', ttlSec: 900 })
+              if (lockRes.ok) {
+                updateStationActivity(db, '01-pauta', {
+                  status: 'trabalhando',
+                  tarefa: `Fila semanal: disparando lote (${next.dia})`,
+                  diaAtual: next.dia,
+                  progresso: 10,
+                })
+                try {
+                  const fn = typeof opts.disparar === 'function' ? opts.disparar : dispararAntigravity
+                  dispatch = await fn({
+                    db,
+                    rootDir: root,
+                    tipo: 'produzir-lote',
+                    titulo: `Vinhedo · produzir-lote (${next.dia})`,
+                    payload: {
+                      acao: 'produzir-lote',
+                      estacao: '01-pauta',
+                      dia: next.dia,
+                      modo: cfg.modo_operacao,
+                      origem: 'fila-semanal',
+                    },
+                  })
+                } catch (err) {
+                  releaseProductionLock(db)
+                  completeWeeklyDay(db, next.dia, 'erro', err.message)
+                  throw err
+                }
+              }
+            }
+          }
+
+          const filaAtual = getWeeklyQueue(db)
+          bus.emit('evento', { tipo: 'fila-semanal', fila: filaAtual })
+          return sendJson(200, { ok: true, diasAdicionados: targetDays, fila: filaAtual, dispatch })
+        }
+
+        if (url.pathname === '/api/produzir-semana/cancelar') {
+          const resCancel = cancelWeeklyQueue(db)
+          bus.emit('evento', { tipo: 'fila-semanal', fila: resCancel.fila })
+          return sendJson(200, { ok: true, ...resCancel })
+        }
+
         if (url.pathname === '/api/testar-conexoes') {
           loadEnv(root, { override: true })
           const result = await testarConexoes()
           bus.emit('evento', { tipo: 'saude', saude: result.saude })
           return sendJson(200, result)
+        }
+
+        if (url.pathname === '/api/alertas/ler') {
+          const result = await marcarAlertaLidoNaNuvem(data.id)
+          bus.emit('evento', { tipo: 'alerta', acao: 'lido', id: data.id })
+          return sendJson(200, { ok: true, result })
+        }
+
+        if (url.pathname === '/api/metricas/sincronizar') {
+          const out = await sincronizarMetricasAgora()
+          bus.emit('evento', { tipo: 'metricas' })
+          return sendJson(200, out)
+        }
+
+        if (url.pathname === '/api/pecas/editar') {
+          const before = getItem(db, lotsDir, data.dia, data.id)
+          insist(before && before.versao === data.versao, 'Peça ou versão inválida para edição.')
+          if (before.estado === 'aprovado' && cloudSchedulingEnabled()) {
+            await assertNaoPublicandoNaNuvem(data.dia, data.id)
+          }
+          const edited = updatePieceFields(db, lotsDir, data.dia, data.id, data.versao, {
+            hora: data.hora,
+            legenda: data.legenda,
+          })
+          let nuvem = null
+          if (edited.changed && edited.item.estado === 'aprovado' && cloudSchedulingEnabled()) {
+            nuvem = await atualizarAgendamentoNaNuvem(db, lotsDir, data.dia, data.id, edited.item)
+            updateStationActivity(db, '05-publicacao', {
+              status: 'ocioso',
+              tarefa: `Agendamento atualizado na nuvem (${edited.item.dia} ${edited.item.hora})`,
+              diaAtual: edited.item.dia,
+              pecaAtual: edited.item.id,
+              progresso: 100,
+            })
+          }
+          bus.emit('evento', { tipo: 'lote', acao: 'editado', dia: data.dia, id: data.id })
+          return sendJson(200, { ok: true, changed: edited.changed, item: edited.item, nuvem })
         }
 
         if (url.pathname === '/api/publicar') {
@@ -729,6 +896,7 @@ async function serve(port) {
     lotsDir,
     enviosDir,
     listItems: () => listItems(db, lotsDir),
+    listItemsForDay: listItemsForDaySafe,
     changeState: (action, dia, id, version, value) => changeState(db, lotsDir, enviosDir, action, dia, id, version, value),
     updateStation: (id, data) => updateStationActivity(db, id, data),
     reloadEnv: () => loadEnv(root, { override: true }),
@@ -748,198 +916,43 @@ async function serve(port) {
   return server
 }
 
-function parseFlags(args) {
-  const flags = {}
-  const positional = []
-  for (const a of args) {
-    if (a.startsWith('--')) {
-      const eq = a.indexOf('=')
-      if (eq > 2) flags[a.slice(2, eq)] = a.slice(eq + 1)
-      else flags[a.slice(2)] = true
-    } else {
-      positional.push(a)
-    }
-  }
-  return { flags, positional }
-}
-
-const help = `node painel.cjs servir [porta=8097]
-node painel.cjs fila [AAAA-MM-DD]
-node painel.cjs catalogo [AAAA-MM-DD]
-node painel.cjs estacao <id> <status> "<tarefa>" [--dia=AAAA-MM-DD] [--peca=A] [--progresso=50]
-node painel.cjs perguntar <id> "<pergunta>" [--dia=AAAA-MM-DD] [--peca=A]
-node painel.cjs lock status|adquirir|liberar [AAAA-MM-DD]
-node painel.cjs limpar-chats [--manter=CONVERSA_ID]
-node painel.cjs salvar-referencia <slug> <https-url> [--nome="..."] [--fonte="..."]
-node painel.cjs compor <manifesto.json>
-node painel.cjs qa DIA ID VERSAO aprovado|reprovado "<resumo>"
-node painel.cjs decidir DIA ID VERSAO aprovado|ajuste|descartado [motivo]
-node painel.cjs reservar DIA ID VERSAO [agendar|agora]
-node painel.cjs agendada DIA ID VERSAO "referência no Planejador/Meta"
-node painel.cjs incerto DIA ID VERSAO "motivo"
-node painel.cjs confirmar DIA ID VERSAO ID_META_OU_PERMALINK
-node painel.cjs publicar DIA ID VERSAO [--dry-run]
-node painel.cjs testar-meta
-node painel.cjs pendencias`
-
-async function runCli() {
-  const { flags, positional } = parseFlags(process.argv.slice(2))
-  const [command = 'servir', a1, a2, a3, a4, a5] = positional
-
-  if (command === 'servir') {
-    await serve(Number(a1 || 8097))
-    return
-  }
-  if (command === 'pendencias') {
-    const [hoje, agora] = localDateTime()
-    const amanha = addDaysIso(hoje, 1)
-    const pendentes = db
-      .prepare("SELECT dia,id,versao,estado FROM fila WHERE estado IN ('aprovado','ajuste','agendada','incerto','reservado','publicado')")
-      .all()
-    for (const row of pendentes) {
-      const item = days(lotsDir).includes(row.dia) && getItem(db, lotsDir, row.dia, row.id)
-      if (!item || row.versao !== item.versao || item.estado !== row.estado) continue
-      if (row.estado === 'publicado' && item.permalink) continue
-      if (row.estado === 'agendada' && row.dia + ' ' + item.hora > hoje + ' ' + agora) continue
-      console.log(row.dia, row.id, row.estado)
-    }
-    if (agora >= '20:00' && (!days(lotsDir).includes(amanha) || listItems(db, lotsDir, amanha).length < 2)) {
-      console.log('produzir', amanha)
-    }
-    return
-  }
-  if (command === 'ajuda') {
-    console.log(help)
-    return
-  }
-  if (command === 'fila') {
-    console.log(JSON.stringify(listItems(db, lotsDir, a1), null, 2))
-    return
-  }
-  if (command === 'catalogo') {
-    const cat = await consultarCatalogo(root, db, a1 || null)
-    console.log(JSON.stringify(cat, null, 2))
-    return
-  }
-  if (command === 'testar-meta') {
-    loadEnv(root, { override: true })
-    const res = await testarConexoes()
-    console.log(JSON.stringify(res, null, 2))
-    return
-  }
-  if (command === 'estacao') {
-    captureEnvConversationId()
-    const state = updateStationActivity(db, a1, {
-      status: a2,
-      tarefa: a3 || '',
-      diaAtual: flags.dia || null,
-      pecaAtual: flags.peca || null,
-      progresso: flags.progresso !== undefined ? Number(flags.progresso) : 0,
-    })
-    console.log(JSON.stringify(state))
-    return
-  }
-  if (command === 'perguntar') {
-    const convId = captureEnvConversationId()
-    const created = addAgentQuestion(db, a1, {
-      mensagem: a2,
-      dia: flags.dia || null,
-      pecaId: flags.peca || null,
-      conversationId: convId || null,
-    })
-    console.log(JSON.stringify(created))
-    return
-  }
-  if (command === 'lock') {
-    if (a1 === 'adquirir') {
-      const target = a2 || resolveNextTargetDay()
-      console.log(JSON.stringify(acquireProductionLock(db, { dia: target, origem: flags.origem || 'cli', ttlSec: 900 })))
-    } else if (a1 === 'liberar') {
-      const released = releaseProductionLock(db)
-      let chatsLimpos = null
-      if (process.env.FABRICA_DISABLE_DISPATCH !== '1') {
-        try {
-          chatsLimpos = await archiveOldAutomationChats()
-        } catch (err) {
-          chatsLimpos = { ok: false, error: err.message }
-        }
-      }
-      console.log(JSON.stringify({ ...released, chatsLimpos }))
-    } else {
-      console.log(JSON.stringify({ active: getProductionLock(db) }))
-    }
-    return
-  }
-  if (command === 'limpar-chats') {
-    const out = await archiveOldAutomationChats({
-      projectId: flags.project || undefined,
-      keepConversationId: flags.manter || undefined,
-    })
-    console.log(JSON.stringify(out, null, 2))
-    return
-  }
-  if (command === 'salvar-referencia') {
-    const out = await baixarReferenciaUrl(root, {
-      slug: a1,
-      url: a2,
-      nome: flags.nome || a1,
-      fonte: flags.fonte || a2,
-    })
-    console.log(JSON.stringify(out, null, 2))
-    return
-  }
-  if (command === 'compor') {
-    insist(a1 && fs.existsSync(a1), 'Informe o caminho do manifesto JSON para o compositor.')
-    const specs = JSON.parse(fs.readFileSync(a1, 'utf8').replace(/^\uFEFF/, ''))
-    const out = renderBatch(Array.isArray(specs) ? specs : specs.slides || [])
-    console.log(JSON.stringify(out, null, 2))
-    return
-  }
-  if (command === 'qa') {
-    const res = recordQa(db, lotsDir, a1, a2, a3, a4, a5 || '')
-    console.log(JSON.stringify(res))
-    return
-  }
-  if (command === 'decidir') {
-    insist(DECISIONS.has(a4), 'Decisão inválida.')
-    console.log(JSON.stringify(changeState(db, lotsDir, enviosDir, a4, a1, a2, a3, a5 || '')))
-    return
-  }
-  if (['reservar', 'agendada', 'incerto', 'confirmar'].includes(command)) {
-    console.log(JSON.stringify(changeState(db, lotsDir, enviosDir, command, a1, a2, a3, a4 || '')))
-    return
-  }
-  if (command === 'publicar') {
-    const dryRun = Boolean(flags['dry-run'])
-    const item = getItem(db, lotsDir, a1, a2)
-    insist(item && item.versao === a3, 'Peça ou versão inválida para publicar.')
-    if (!dryRun && cloudSchedulingEnabled()) {
-      await cancelarNaNuvem(a1, a2, 'Substituído por publicação imediata via CLI')
-      registrarAgendamentoNuvemLocal(db, item, null)
-    }
-    const reserva = dryRun
-      ? {
-          ...item,
-          midias: item.slides.map((s) => path.join(lotsDir, a1, s.nome)),
-          midia: path.join(lotsDir, a1, item.arquivo),
-        }
-      : item.estado === 'reservado'
-      ? {
-          ...item,
-          midias: item.slides.map((s) => path.join(enviosDir, item.versao, s.nome)),
-          midia: path.join(enviosDir, item.versao, item.arquivo),
-        }
-      : changeState(db, lotsDir, enviosDir, 'reservar', a1, a2, a3, 'agora')
-    const out = await publicarNoInstagram(reserva, { dryRun })
-    if (!dryRun) {
-      changeState(db, lotsDir, enviosDir, 'confirmar', a1, a2, a3, out.permalink || out.publicacaoId)
-    }
-    console.log(JSON.stringify(out, null, 2))
-    return
-  }
-
-  throw new Error(help)
-}
+const runCli = createCliRunner({
+  DECISIONS,
+  acquireProductionLock,
+  addDaysIso,
+  addAgentQuestion,
+  archiveOldAutomationChats,
+  baixarReferenciaUrl,
+  cancelarNaNuvem,
+  captureEnvConversationId,
+  changeState,
+  cloudSchedulingEnabled,
+  completeWeeklyDay,
+  consultarCatalogo,
+  db,
+  days,
+  enviosDir,
+  getConfig,
+  getItem,
+  getProductionLock,
+  getVideoCapability,
+  insist,
+  listItems,
+  loadEnv,
+  localDateTime,
+  lotsDir,
+  publicarNoInstagram,
+  recordQa,
+  registrarAgendamentoNuvemLocal,
+  releaseProductionLock,
+  renderBatch,
+  renderReelFromManifest,
+  resolveNextTargetDay,
+  root,
+  serve,
+  testarConexoes,
+  updateStationActivity,
+})
 
 if (require.main === module) {
   runCli().catch((e) => {
@@ -955,6 +968,7 @@ module.exports = {
   db,
   enviosDir,
   lotsDir,
+  resolveNextMissingDays,
   resolveNextTargetDay,
   serve,
 }

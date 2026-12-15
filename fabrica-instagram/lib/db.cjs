@@ -16,6 +16,7 @@ const DEFAULT_CONFIG = {
   horario_producao: '20:00',
   conta: '@vinhedovirtual',
   fabrica_conversation_id: '',
+  video_fase2: 'false',
 }
 
 function resolveDbPath(rootDir) {
@@ -115,6 +116,15 @@ function openDb(rootDir) {
       criadoEm TEXT NOT NULL,
       respondidoEm TEXT
     );
+    CREATE TABLE IF NOT EXISTS fila_producao_semanal (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      dia TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'pendente',
+      criadoEm TEXT NOT NULL,
+      iniciadoEm TEXT,
+      concluidoEm TEXT,
+      erro TEXT
+    );
   `)
 
   // Migração suave para bancos criados antes das colunas de QA em acompanhamento
@@ -167,6 +177,9 @@ function setConfig(db, chave, valor) {
   if (chave === 'pausada' && !['true', 'false'].includes(clean)) {
     throw new Error('Valor inválido para pausada.')
   }
+  if (chave === 'video_fase2' && !['true', 'false'].includes(clean)) {
+    throw new Error('Valor inválido para video_fase2.')
+  }
   const now = new Date().toISOString()
   db.prepare('INSERT OR REPLACE INTO config_fabrica (chave, valor, atualizadoEm) VALUES (?, ?, ?)').run(chave, clean, now)
   return getConfig(db)
@@ -210,6 +223,116 @@ function releaseProductionLock(db) {
   return { ok: true }
 }
 
+const WEEKLY_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function getWeeklyQueue(db) {
+  const rows = db
+    .prepare("SELECT id, dia, status, criadoEm, iniciadoEm, concluidoEm, erro FROM fila_producao_semanal WHERE status != 'cancelado' ORDER BY dia ASC")
+    .all()
+  const pendentes = rows.filter((r) => r.status === 'pendente').length
+  const emAndamento = rows.filter((r) => r.status === 'em_andamento').length
+  const concluidos = rows.filter((r) => r.status === 'concluido').length
+  const erros = rows.filter((r) => r.status === 'erro').length
+  return {
+    ativa: pendentes > 0 || emAndamento > 0,
+    total: rows.length,
+    pendentes,
+    emAndamento,
+    concluidos,
+    erros,
+    dias: rows,
+  }
+}
+
+function enqueueWeeklyDays(db, dias) {
+  const unique = []
+  const seen = new Set()
+  for (const raw of Array.isArray(dias) ? dias : []) {
+    const d = String(raw || '').trim()
+    if (!WEEKLY_DATE_RE.test(d)) {
+      throw new Error(`Data inválida na fila semanal: "${raw}"`)
+    }
+    if (!seen.has(d)) {
+      seen.add(d)
+      unique.push(d)
+    }
+  }
+  const now = new Date().toISOString()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const stmt = db.prepare(`
+      INSERT INTO fila_producao_semanal (dia, status, criadoEm)
+      VALUES (?, 'pendente', ?)
+      ON CONFLICT(dia) DO UPDATE SET
+        status = CASE
+          WHEN fila_producao_semanal.status IN ('concluido','erro','cancelado') THEN 'pendente'
+          ELSE fila_producao_semanal.status
+        END,
+        iniciadoEm = CASE
+          WHEN fila_producao_semanal.status IN ('concluido','erro','cancelado') THEN NULL
+          ELSE fila_producao_semanal.iniciadoEm
+        END,
+        erro = NULL,
+        concluidoEm = NULL
+    `)
+    for (const d of unique) {
+      stmt.run(d, now)
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    try { db.exec('ROLLBACK') } catch {}
+    throw err
+  }
+  return getWeeklyQueue(db)
+}
+
+function claimNextWeeklyDay(db) {
+  const now = new Date().toISOString()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const row = db
+      .prepare("SELECT * FROM fila_producao_semanal WHERE status = 'pendente' ORDER BY dia ASC LIMIT 1")
+      .get()
+    if (!row) {
+      db.exec('COMMIT')
+      return null
+    }
+    db.prepare("UPDATE fila_producao_semanal SET status = 'em_andamento', iniciadoEm = ?, erro = NULL WHERE dia = ?").run(now, row.dia)
+    const updated = db.prepare('SELECT id, dia, status, criadoEm, iniciadoEm, concluidoEm, erro FROM fila_producao_semanal WHERE dia = ?').get(row.dia)
+    db.exec('COMMIT')
+    return updated || null
+  } catch (err) {
+    try { db.exec('ROLLBACK') } catch {}
+    throw err
+  }
+}
+
+function completeWeeklyDay(db, dia, status = 'concluido', erro = null) {
+  const cleanStatus = status === 'erro' ? 'erro' : 'concluido'
+  const cleanDia = String(dia || '').trim()
+  if (!cleanDia) return null
+  const now = new Date().toISOString()
+  const errMsg = cleanStatus === 'erro' && erro ? String(erro).slice(0, 500) : null
+  db.prepare('UPDATE fila_producao_semanal SET status = ?, concluidoEm = ?, erro = ? WHERE dia = ?').run(
+    cleanStatus,
+    now,
+    errMsg,
+    cleanDia
+  )
+  return db.prepare('SELECT id, dia, status, criadoEm, iniciadoEm, concluidoEm, erro FROM fila_producao_semanal WHERE dia = ?').get(cleanDia) || null
+}
+
+function cancelWeeklyQueue(db) {
+  const now = new Date().toISOString()
+  const info = db
+    .prepare("UPDATE fila_producao_semanal SET status = 'cancelado', concluidoEm = ? WHERE status = 'pendente'")
+    .run(now)
+  return {
+    cancelados: Number(info?.changes || 0),
+    fila: getWeeklyQueue(db),
+  }
+}
+
 function computeDbWatermark(db) {
   const st = db.prepare('SELECT COUNT(*) AS n, MAX(atualizadoEm) AS t FROM atividade_agentes').get()
   const lg = db.prepare('SELECT COUNT(*) AS n, MAX(id) AS m FROM execucoes_log').get()
@@ -218,6 +341,7 @@ function computeDbWatermark(db) {
   const ms = db.prepare("SELECT COUNT(*) AS n, MAX(id) AS m, SUM(CASE WHEN status='aberta' THEN 1 ELSE 0 END) AS a FROM mensagens_agentes").get()
   const cf = db.prepare('SELECT COUNT(*) AS n, MAX(atualizadoEm) AS t FROM config_fabrica').get()
   const lk = db.prepare('SELECT COUNT(*) AS n, MAX(expiraEm) AS e FROM producao_lock').get()
+  const fq = db.prepare("SELECT COUNT(*) AS n, GROUP_CONCAT(dia || ':' || status) AS g FROM fila_producao_semanal").get()
   return [
     st?.n, st?.t,
     lg?.n, lg?.m,
@@ -226,6 +350,7 @@ function computeDbWatermark(db) {
     ms?.n, ms?.m, ms?.a,
     cf?.n, cf?.t,
     lk?.n, lk?.e,
+    fq?.n, fq?.g,
   ].join('|')
 }
 
@@ -233,9 +358,14 @@ module.exports = {
   DEFAULT_CONFIG,
   DEFAULT_STATIONS,
   acquireProductionLock,
+  cancelWeeklyQueue,
+  claimNextWeeklyDay,
+  completeWeeklyDay,
   computeDbWatermark,
+  enqueueWeeklyDays,
   getConfig,
   getProductionLock,
+  getWeeklyQueue,
   openDb,
   releaseProductionLock,
   resolveDbPath,

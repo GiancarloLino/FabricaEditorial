@@ -1,16 +1,29 @@
-# Estação 03 — Vídeo (`03-video`) · STANDBY / FASE 2
+# Estação 03 — Vídeo (`03-video`) · FASE 2 (`config_fabrica.video_fase2`)
 
-> **Status oficial:** `standby` (Fase 2).
+> **Regra de ativação:** Esta estação **só** produz arquivos `.mp4` quando `config_fabrica.video_fase2 === 'true'` e o ambiente local possuir FFmpeg disponível (`node painel.cjs video-status`). Durante a Fase 1 (`video_fase2 === 'false'`), permanece em `standby`.
 
-Esta estação permanece inativa durante a **Fase 1** da fábrica editorial (`@vinhedovirtual`), na qual a operação diária produz e publica **Feed (imagem única `4:5`), Carrossel (`4:5`) e Stories (`9:16`)**.
-
-## Quando será ativada (Fase 2)
-Será ativada exclusivamente quando o proprietário liberar a produção diária/semanal de **Reels MP4 verticais de 12 a 20 segundos (`1080x1920`)**.
-
-## Comportamento na Fase 1
+## Comportamento na Fase 1 (`video_fase2 === 'false'`)
 - **Não** gerar, compor ou agendar arquivos `.mp4` automaticamente.
 - Manter o status da estação em `standby`:
 ```bash
 node painel.cjs estacao 03-video standby "Fase 2 · Aguardando liberação de vídeo" --progresso=0
 ```
-- Se alguma pauta antiga ou pedido mencionar vídeo durante a Fase 1, sinalizar que `03-video` está em `standby` e seguir apenas com Feed, Carrossel e Story.
+- Seguir apenas com **Feed (`4:5`)**, **Carrossel (`4:5`)** e **Story (`9:16`)**.
+
+## Fluxo Oficial na Fase 2 (`video_fase2 === 'true'`)
+1. Verifique a disponibilidade do motor de vídeo e o flag ativo:
+   ```bash
+   node painel.cjs video-status
+   ```
+   Se `ffmpegDisponivel` for `false`, registre pendência clara e **não** invente mídia quebrada (`node painel.cjs estacao 03-video standby "FFmpeg ausente para Reels" --progresso=0`).
+2. Atualize o progresso em tempo real:
+   ```bash
+   node painel.cjs estacao 03-video trabalhando "Montando manifesto do Reel (12-20s)" --dia=AAAA-MM-DD --peca=B --progresso=25
+   ```
+3. Gere o arquivo `B-reel.mp4` (`1080x1920`, `12–20s`) a partir de cenas compostas ou fotografias aprovadas usando o manifesto JSON:
+   ```bash
+   node painel.cjs compor-reel <manifesto.json>
+   ```
+4. Escreva `B-legenda.txt` no tom **"Amigo Bom de Mesa"** (sem ficha técnica de sommelier, sem quantidades de estoque e sem preço, encerrando com `18+ · Beba com moderação.`).
+5. Garanta a regra **silent-first**: toda mensagem principal e gancho precisam funcionar perfeitamente mesmo sem som, com tipografia legível na área segura vertical.
+6. Entregue para a estação `04-revisao-qa` conferir abertura, miolo e encerramento antes de liberar para `05-publicacao`.

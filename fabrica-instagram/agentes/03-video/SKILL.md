@@ -1,16 +1,16 @@
-# SKILL — Vídeo (`03-video`) · STANDBY / FASE 2
+# SKILL — Vídeo (`03-video`) · Fase 2 (Reels `12–20s`)
 
-## Escopo Atual (Fase 1)
-Estação em modo **STANDBY / FASE 2**. Nenhuma entrega de vídeo é exigida no fluxo diário atual.
+## Ativação Condicional
+Execute a composição de Reels **somente** quando `config_fabrica.video_fase2 === 'true'`. Quando `video_fase2 === 'false'` (Fase 1), mantenha a estação em `standby`:
 
-## Comando de Manutenção de Estado
 ```bash
 node painel.cjs estacao 03-video standby "Fase 2 · Aguardando liberação de vídeo" --progresso=0
 ```
 
-## Diretrizes Reservadas para a Fase 2 (Referência Futura)
-Quando o proprietário habilitar a Fase 2:
-- Formato: Reel MP4 vertical `1080x1920`, duração `12s` a `20s` (`B-reel.mp4` + `B-legenda.txt`).
-- Regra de clareza sem som: a mensagem prática ("depois de ver isso, eu sei como...") precisa funcionar integralmente com texto legível na tela mesmo no mudo.
-- Conteúdo: usar filmagens reais enviadas pelo proprietário ou sequência animada de fotografias aprovadas com áudio próprio/autorizado ou edição silenciosa.
-- Inspeção obrigatória de abertura, miolo e encerramento pelo QA (`04-revisao-qa`) antes da publicação.
+## Especificação Técnica do Reel (`lib/video.cjs`)
+- **Diagnóstico de capacidade:** `node painel.cjs video-status`
+- **Comando de composição:** `node painel.cjs compor-reel <manifesto.json>`
+- **Formato e entrega:** MP4 H.264 (`yuv420p`, `+faststart`, áudio AAC compatível), `1080x1920` (`9:16`), duração total entre **`12s` e `20s`** (`2` a `6` cenas de `2s` a `8s` cada), arquivos `B-reel.mp4` + `B-legenda.txt`.
+- **Origem das imagens:** fotografias reais/aprovadas pela `02-fotografia-carrossel` com `referencia.*` validada ou slides verticais declarados no manifesto (`slide` renderizados via `lib/compositor.cjs`). Nunca inventar garrafas por texto.
+- **Regra Silent-First:** gancho nos primeiros 3 segundos legível no mudo dentro da área segura central/superior (evitar margens da UI de Reels na Meta).
+- **Portão de QA (`04-revisao-qa`):** conferir primeiro frame, ritmo/transição entre cenas e encerramento antes de liberar publicação local ou na nuvem (`media_type=REELS`, `share_to_feed=true`).

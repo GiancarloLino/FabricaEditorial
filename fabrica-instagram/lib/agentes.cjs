@@ -167,20 +167,32 @@ function getStationsState(db) {
   const rows = db.prepare('SELECT * FROM atividade_agentes').all()
   const byId = new Map(rows.map((r) => [r.estacao, r]))
   const qMap = getOpenQuestionMap(db)
+  const videoRow = db.prepare("SELECT valor FROM config_fabrica WHERE chave='video_fase2'").get()
+  const videoAtivo = videoRow?.valor === 'true'
+
   return STATIONS.map((meta) => {
+    const isVideo = meta.id === '03-video'
+    const ativo = isVideo ? videoAtivo : meta.ativo
     const live = byId.get(meta.id) || {
       estacao: meta.id,
-      status: meta.ativo ? 'ocioso' : 'standby',
+      status: ativo ? 'ocioso' : 'standby',
       tarefa: meta.descricao,
       pecaAtual: null,
       diaAtual: null,
       progresso: 0,
       atualizadoEm: null,
     }
+    let resolvedStatus = live.status
+    if (isVideo) {
+      if (!videoAtivo) resolvedStatus = 'standby'
+      else if (live.status === 'standby') resolvedStatus = 'ocioso'
+    }
     const qInfo = qMap.get(meta.id)
     return {
       ...meta,
       ...live,
+      ativo,
+      status: resolvedStatus,
       perguntasAbertas: qInfo ? qInfo.count : 0,
       perguntaAtual: qInfo ? qInfo.latest.mensagem : '',
     }

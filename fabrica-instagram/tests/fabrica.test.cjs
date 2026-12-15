@@ -10,7 +10,19 @@ const tempDb = path.join(tempRoot, 'fabrica.sqlite')
 process.env.FABRICA_DB_PATH = tempDb
 process.env.FABRICA_DISABLE_CLOUD = '1'
 
-const { openDb, getConfig, setConfig, acquireProductionLock, releaseProductionLock, getProductionLock } = require('../lib/db.cjs')
+const {
+  openDb,
+  getConfig,
+  setConfig,
+  acquireProductionLock,
+  releaseProductionLock,
+  getProductionLock,
+  enqueueWeeklyDays,
+  getWeeklyQueue,
+  claimNextWeeklyDay,
+  completeWeeklyDay,
+  cancelWeeklyQueue,
+} = require('../lib/db.cjs')
 const {
   readAgentDocs,
   writeAgentDoc,
@@ -20,16 +32,26 @@ const {
   addAgentQuestion,
   getStationMessages,
 } = require('../lib/agentes.cjs')
-const { getItem, changeState, recordQa, listItems } = require('../lib/lotes.cjs')
+const { getItem, changeState, recordQa, listItems, updatePieceFields, days } = require('../lib/lotes.cjs')
 const { renderBatch } = require('../lib/compositor.cjs')
+const { getVideoCapability, validateReelManifest } = require('../lib/video.cjs')
+const { parseFlags, help: cliHelp } = require('../lib/cli.cjs')
+const { execFileSync } = require('node:child_process')
 const { fetchWithRetry, getIntegrationHealth, makeStageError, publicarNoInstagram, testarConexoes } = require('../lib/publicador.cjs')
 const { salvarReferenciaUpload, findReferenceImage, listarGarrafasComPreview } = require('../lib/garrafas.cjs')
 const { acompanhar, archiveOldAutomationChats } = require('../despacho.cjs')
 const { calcularPrecoStory10Off, formatBrl, gradeSemanalParaData, slugifyWine } = require('../lib/catalogo.cjs')
 const {
+  obterResumoMetricas,
+  resumirMetricas,
+} = require('../lib/metricas.cjs')
+const {
   agendarNaNuvem,
+  atualizarAgendamentoNaNuvem,
   cancelarNaNuvem,
   cloudSchedulingEnabled,
+  listarAlertasNuvem,
+  marcarAlertaLidoNaNuvem,
   registrarAgendamentoNuvemLocal,
   toCampoGrandeIso,
 } = require('../lib/nuvem.cjs')
@@ -1122,5 +1144,653 @@ describe('Fábrica Editorial Vinhedo Virtual — Testes Automatizados', () => {
     const afterCloudErr = getItem(db, testLotsDir, cloudDay, 'A')
     assert.equal(afterCloudErr.estado, 'incerto')
     assert.match(afterCloudErr.motivo, /Meta 500 persistente/)
+  })
+
+  it('updatePieceFields edita horário e legenda, recalcula versão e preserva QA e estado aprovado', () => {
+    const day = '2099-12-26'
+    const dayDir = path.join(testLotsDir, day)
+    fs.mkdirSync(dayDir, { recursive: true })
+    const s1 = path.join(tempRoot, 'out', 'A-slide-01.jpg')
+    fs.copyFileSync(s1, path.join(dayDir, 'A-feed.jpg'))
+    fs.writeFileSync(path.join(dayDir, 'A-legenda.txt'), 'Legenda original.\n18+ · Beba com moderação.', 'utf8')
+    fs.writeFileSync(
+      path.join(dayDir, 'lote.json'),
+      JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '18:30', titulo: 'Inline Edit' } } }),
+      'utf8'
+    )
+
+    const initial = getItem(db, testLotsDir, day, 'A')
+    recordQa(db, testLotsDir, day, 'A', initial.versao, 'aprovado', 'QA visual validado')
+    changeState(db, testLotsDir, testEnviosDir, 'aprovado', day, 'A', initial.versao, '')
+    registrarAgendamentoNuvemLocal(db, initial, 'Nuvem Supabase · 18:30 CG', '18:30')
+
+    const edited = updatePieceFields(db, testLotsDir, day, 'A', initial.versao, {
+      hora: '19:45',
+      legenda: 'Legenda editada no painel.\n18+ · Beba com moderação.',
+    })
+    assert.equal(edited.changed, true)
+    assert.notEqual(edited.item.versao, initial.versao)
+    assert.equal(edited.item.hora, '19:45')
+    assert.equal(edited.item.legenda, 'Legenda editada no painel.\n18+ · Beba com moderação.')
+    assert.equal(edited.item.estado, 'aprovado')
+    assert.equal(edited.item.qaStatus, 'aprovado')
+    assert.equal(edited.item.qaNotas, 'QA visual validado')
+    assert.equal(edited.item.registroAgendamento, 'Nuvem Supabase · 19:45 CG')
+
+    const unchanged = updatePieceFields(db, testLotsDir, day, 'A', edited.item.versao, {
+      hora: '19:45',
+      legenda: 'Legenda editada no painel.\n18+ · Beba com moderação.',
+    })
+    assert.equal(unchanged.changed, false)
+
+    assert.throws(
+      () => updatePieceFields(db, testLotsDir, day, 'A', edited.item.versao, { hora: '25:99' }),
+      /Horário inválido/i
+    )
+
+    const expDay = '2020-03-03'
+    const expDir = path.join(testLotsDir, expDay)
+    fs.mkdirSync(expDir, { recursive: true })
+    fs.copyFileSync(s1, path.join(expDir, 'A-feed.jpg'))
+    fs.writeFileSync(path.join(expDir, 'A-legenda.txt'), 'Expirada.\n18+ · Beba com moderação.', 'utf8')
+    fs.writeFileSync(
+      path.join(expDir, 'lote.json'),
+      JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '10:00', titulo: 'Passada' } } }),
+      'utf8'
+    )
+    const expItem = getItem(db, testLotsDir, expDay, 'A')
+    assert.throws(
+      () => updatePieceFields(db, testLotsDir, expDay, 'A', expItem.versao, { hora: '11:00' }),
+      /horário já passou/i
+    )
+  })
+
+  it('atualizarAgendamentoNaNuvem faz PATCH sem reenviar imagens e bloqueia se estado for publicando', async () => {
+    const day = '2099-12-27'
+    const dayDir = path.join(testLotsDir, day)
+    fs.mkdirSync(dayDir, { recursive: true })
+    const s1 = path.join(tempRoot, 'out', 'A-slide-01.jpg')
+    fs.copyFileSync(s1, path.join(dayDir, 'A-feed.jpg'))
+    fs.writeFileSync(path.join(dayDir, 'A-legenda.txt'), 'Original nuvem.\n18+ · Beba com moderação.', 'utf8')
+    fs.writeFileSync(
+      path.join(dayDir, 'lote.json'),
+      JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '18:00', titulo: 'Patch Nuvem' } } }),
+      'utf8'
+    )
+
+    const before = getItem(db, testLotsDir, day, 'A')
+    changeState(db, testLotsDir, testEnviosDir, 'aprovado', day, 'A', before.versao, '')
+
+    const fakeEnv = {
+      VINHEDO_SUPABASE_URL: 'https://mock.supabase.co',
+      VINHEDO_SUPABASE_SERVICE_ROLE_KEY: 'mock-svc',
+    }
+    const cloudRows = [
+      {
+        id: 'row-patch-1',
+        dia: day,
+        peca_id: 'A',
+        versao: before.versao,
+        estado: 'agendada',
+        agendado_para: toCampoGrandeIso(day, '18:00'),
+        legenda: before.legenda,
+      },
+    ]
+    let uploadCalls = 0
+    let patchCalls = 0
+
+    const mockFetch = async (url, init = {}) => {
+      const method = (init.method || 'GET').toUpperCase()
+      if (method === 'GET') {
+        return new Response(JSON.stringify(cloudRows), { status: 200 })
+      }
+      if (method === 'PATCH') {
+        patchCalls += 1
+        const body = JSON.parse(init.body)
+        Object.assign(cloudRows[0], body)
+        return new Response(JSON.stringify([cloudRows[0]]), { status: 200 })
+      }
+      return new Response('[]', { status: 200 })
+    }
+
+    const edited = updatePieceFields(db, testLotsDir, day, 'A', before.versao, {
+      hora: '20:15',
+      legenda: 'Legenda sincronizada sem reupload.\n18+ · Beba com moderação.',
+    })
+    const res = await atualizarAgendamentoNaNuvem(db, testLotsDir, day, 'A', edited.item, {
+      env: fakeEnv,
+      fetchImpl: mockFetch,
+      uploadFn: async () => {
+        uploadCalls += 1
+        return []
+      },
+    })
+    assert.equal(res.updated, true)
+    assert.equal(uploadCalls, 0)
+    assert.equal(patchCalls, 1)
+    assert.equal(cloudRows[0].versao, edited.item.versao)
+    assert.equal(cloudRows[0].agendado_para, '2099-12-27T20:15:00-04:00')
+    assert.equal(cloudRows[0].legenda, 'Legenda sincronizada sem reupload.\n18+ · Beba com moderação.')
+
+    cloudRows[0].estado = 'publicando'
+    await assert.rejects(
+      () => atualizarAgendamentoNaNuvem(db, testLotsDir, day, 'A', edited.item, { env: fakeEnv, fetchImpl: mockFetch }),
+      /sendo publicada na nuvem/i
+    )
+  })
+
+  it('POST /api/pecas/editar valida CSRF, recusa versão desatualizada e persiste alteração via HTTP', async () => {
+    const painel = require('../painel.cjs')
+    const day = '2099-12-28'
+    const dayDir = path.join(painel.lotsDir, day)
+    const server = painel.createAppServer(0)
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+
+    try {
+      fs.mkdirSync(dayDir, { recursive: true })
+      fs.copyFileSync(path.join(tempRoot, 'out', 'A-slide-01.jpg'), path.join(dayDir, 'A-feed.jpg'))
+      fs.writeFileSync(path.join(dayDir, 'A-legenda.txt'), 'Antes HTTP.\n18+ · Beba com moderação.', 'utf8')
+      fs.writeFileSync(
+        path.join(dayDir, 'lote.json'),
+        JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '18:30', titulo: 'HTTP Edit' } } }),
+        'utf8'
+      )
+      const initial = getItem(painel.db, painel.lotsDir, day, 'A')
+
+      const estRes = await fetch(`http://127.0.0.1:${port}/api/estado?dia=${day}`)
+      const est = await estRes.json()
+
+      const postHeaders = { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` }
+
+      const badCsrf = await fetch(`http://127.0.0.1:${port}/api/pecas/editar`, {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ token: 'invalido', dia: day, id: 'A', versao: initial.versao, hora: '19:00' }),
+      })
+      assert.equal(badCsrf.status, 400)
+      const badJson = await badCsrf.json()
+      assert.match(badJson.error, /Token de segurança inválido/i)
+
+      const okRes = await fetch(`http://127.0.0.1:${port}/api/pecas/editar`, {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({
+          token: est.token,
+          dia: day,
+          id: 'A',
+          versao: initial.versao,
+          hora: '19:00',
+          legenda: 'Depois HTTP.\n18+ · Beba com moderação.',
+        }),
+      })
+      assert.equal(okRes.status, 200)
+      const okJson = await okRes.json()
+      assert.equal(okJson.ok, true)
+      assert.equal(okJson.changed, true)
+      assert.equal(okJson.item.hora, '19:00')
+      assert.equal(okJson.item.legenda, 'Depois HTTP.\n18+ · Beba com moderação.')
+
+      const staleRes = await fetch(`http://127.0.0.1:${port}/api/pecas/editar`, {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ token: est.token, dia: day, id: 'A', versao: initial.versao, hora: '20:00' }),
+      })
+      assert.equal(staleRes.status, 400)
+      const staleJson = await staleRes.json()
+      assert.match(staleJson.error, /versão inválida/i)
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+      try { fs.rmSync(dayDir, { recursive: true, force: true }) } catch {}
+      try {
+        painel.db.prepare('DELETE FROM fila WHERE dia=?').run(day)
+        painel.db.prepare('DELETE FROM acompanhamento WHERE dia=?').run(day)
+      } catch {}
+    }
+  })
+
+  it('listarAlertasNuvem e marcarAlertaLidoNaNuvem gerenciam alertas e GET /api/alertas responde', async () => {
+    const fakeEnv = {
+      VINHEDO_SUPABASE_URL: 'https://mock.supabase.co',
+      VINHEDO_SUPABASE_SERVICE_ROLE_KEY: 'mock-svc',
+    }
+    const alerts = [
+      { id: 'al-1', tipo: 'erro_publicacao', severidade: 'critico', titulo: 'Erro X', mensagem: 'Detalhe', lido: false },
+    ]
+    const mockFetch = async (url, init = {}) => {
+      const method = (init.method || 'GET').toUpperCase()
+      if (method === 'GET') {
+        return new Response(JSON.stringify(alerts.filter((a) => !a.lido)), { status: 200 })
+      }
+      if (method === 'PATCH') {
+        const body = JSON.parse(init.body)
+        alerts[0].lido = body.lido
+        return new Response(JSON.stringify([alerts[0]]), { status: 200 })
+      }
+      return new Response('[]', { status: 200 })
+    }
+
+    const list1 = await listarAlertasNuvem({ env: fakeEnv, fetchImpl: mockFetch })
+    assert.equal(list1.length, 1)
+    assert.equal(list1[0].id, 'al-1')
+
+    await marcarAlertaLidoNaNuvem('al-1', { env: fakeEnv, fetchImpl: mockFetch })
+    const list2 = await listarAlertasNuvem({ env: fakeEnv, fetchImpl: mockFetch })
+    assert.equal(list2.length, 0)
+
+    const painel = require('../painel.cjs')
+    const server = painel.createAppServer(0)
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/alertas`)
+      assert.equal(res.status, 200)
+      const json = await res.json()
+      assert.equal(json.ok, true)
+      assert.ok(Array.isArray(json.alertas))
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('testarConexoes extrai permissoes, followersCount e avisa se instagram_manage_insights faltar', async () => {
+    const keys = ['VINHEDO_SUPABASE_URL', 'VINHEDO_SUPABASE_SERVICE_ROLE_KEY', 'META_IG_USER_ID', 'META_ACCESS_TOKEN']
+    const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]))
+    const origFetch = globalThis.fetch
+
+    process.env.VINHEDO_SUPABASE_URL = 'https://mock.supabase.co'
+    process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY = 'mock-svc'
+    process.env.META_IG_USER_ID = '17841470644310895'
+    process.env.META_ACCESS_TOKEN = 'mock-meta-token'
+
+    globalThis.fetch = async (url) => {
+      const u = String(url)
+      if (u.includes('/storage/v1/bucket/')) {
+        return new Response(JSON.stringify({ id: 'instagram-fabrica', public: true }), { status: 200 })
+      }
+      if (u.includes('/me/permissions')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { permission: 'instagram_basic', status: 'granted' },
+              { permission: 'instagram_content_publish', status: 'granted' },
+            ],
+          }),
+          { status: 200 }
+        )
+      }
+      if (u.includes('graph.facebook.com')) {
+        return new Response(
+          JSON.stringify({ id: '17841470644310895', username: 'vinhedovirtual', followers_count: 1338, media_count: 91 }),
+          { status: 200 }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }
+
+    try {
+      const out = await testarConexoes()
+      assert.equal(out.ok, true)
+      assert.equal(out.meta.followersCount, 1338)
+      assert.equal(out.meta.mediaCount, 91)
+      assert.equal(out.meta.temPublish, true)
+      assert.equal(out.meta.temInsights, false)
+      assert.deepEqual(out.meta.permissoes, ['instagram_basic', 'instagram_content_publish'])
+      assert.ok(out.meta.avisos.some((a) => /instagram_manage_insights/i.test(a)))
+    } finally {
+      globalThis.fetch = origFetch
+      for (const k of keys) {
+        if (prev[k] === undefined) delete process.env[k]
+        else process.env[k] = prev[k]
+      }
+    }
+  })
+
+  it('resumirMetricas ranqueia topPosts/formatos/vinhos e GET /api/metricas responde', async () => {
+    const empty = resumirMetricas([])
+    assert.equal(empty.totalPosts, 0)
+    assert.equal(empty.mediaLikes, 0)
+    assert.equal(empty.mediaComentarios, 0)
+
+    const summary = resumirMetricas(
+      [
+        {
+          publicacao_id: 'm1',
+          formato: 'Carrossel',
+          vinho: 'SAPO DE OTRO POZO',
+          titulo: '4 erros',
+          permalink: 'https://www.instagram.com/p/M1/',
+          publicado_em: '2026-12-14T22:30:00Z',
+          like_count: 20,
+          comments_count: 5,
+          reach: 450,
+          saved: 8,
+          shares: 2,
+          insights_disponivel: true,
+        },
+        {
+          publicacao_id: 'm2',
+          formato: 'Feed',
+          vinho: 'LA LINDA ROSÉ',
+          titulo: 'Curadoria',
+          permalink: 'https://www.instagram.com/p/M2/',
+          publicado_em: '2026-12-13T22:30:00Z',
+          like_count: 10,
+          comments_count: 1,
+          insights_disponivel: false,
+        },
+      ],
+      { username: 'vinhedovirtual', followers_count: 1338, media_count: 91 }
+    )
+
+    assert.equal(summary.totalPosts, 2)
+    assert.equal(summary.insightsDisponivel, true)
+    assert.equal(summary.mediaLikes, 15)
+    assert.equal(summary.mediaComentarios, 3)
+    assert.equal(summary.mediaAlcance, 450)
+    assert.equal(summary.topPosts[0].publicacao_id, 'm1')
+    assert.equal(summary.porFormato[0].formato, 'Carrossel')
+    assert.equal(summary.melhoresVinhos[0].vinho, 'SAPO DE OTRO POZO')
+
+    const mockRes = await obterResumoMetricas({
+      env: { VINHEDO_SUPABASE_URL: 'https://mock.supabase.co', VINHEDO_SUPABASE_SERVICE_ROLE_KEY: 'mock-svc' },
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify([{ publicacao_id: 'm1', formato: 'Feed', vinho: 'ALAMOS MALBEC', like_count: 12, comments_count: 2 }]),
+          { status: 200 }
+        ),
+    })
+    assert.equal(mockRes.ok, true)
+    assert.equal(mockRes.totalPosts, 1)
+    assert.equal(mockRes.melhoresVinhos[0].vinho, 'ALAMOS MALBEC')
+
+    const painel = require('../painel.cjs')
+    const server = painel.createAppServer(0)
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/metricas`)
+      assert.equal(res.status, 200)
+      const json = await res.json()
+      assert.ok(Array.isArray(json.topPosts))
+      assert.ok(Array.isArray(json.porFormato))
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('fila_producao_semanal gerencia enfileiramento, claim, conclusão e cancelamento no SQLite', () => {
+    try {
+      const q1 = enqueueWeeklyDays(db, ['2099-01-10', '2099-01-11', '2099-01-10'])
+      assert.equal(q1.ativa, true)
+      assert.equal(q1.total, 2)
+      assert.equal(q1.pendentes, 2)
+
+      const claimed = claimNextWeeklyDay(db)
+      assert.equal(claimed.dia, '2099-01-10')
+      assert.equal(claimed.status, 'em_andamento')
+
+      completeWeeklyDay(db, '2099-01-10', 'concluido')
+      const mid = getWeeklyQueue(db)
+      assert.equal(mid.concluidos, 1)
+      assert.equal(mid.pendentes, 1)
+
+      const canceled = cancelWeeklyQueue(db)
+      assert.equal(canceled.cancelados, 1)
+      assert.equal(canceled.fila.pendentes, 0)
+      assert.equal(canceled.fila.ativa, false)
+
+      assert.throws(() => enqueueWeeklyDays(db, ['data-invalida']), /Data inválida/)
+    } finally {
+      db.prepare('DELETE FROM fila_producao_semanal').run()
+    }
+  })
+
+  it('resolveNextMissingDays pula dias completos/na fila e POST /api/produzir-semana + /cancelar operam via HTTP', async () => {
+    const painel = require('../painel.cjs')
+    const dispatched = []
+    const server = painel.createAppServer(0, {
+      disparar: async (opts) => {
+        dispatched.push(opts)
+        return { modo: 'mock', conversationId: 'conv-week-1', model: 'flash' }
+      },
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+
+    try {
+      const missing3 = painel.resolveNextMissingDays(3, ['2099-02-01', '10:00'])
+      assert.equal(missing3.length, 3)
+      assert.deepEqual(missing3, ['2099-02-01', '2099-02-02', '2099-02-03'])
+
+      const afterCutoff = painel.resolveNextMissingDays(2, ['2099-02-01', '19:00'])
+      assert.deepEqual(afterCutoff, ['2099-02-02', '2099-02-03'])
+
+      const estRes = await fetch(`http://127.0.0.1:${port}/api/estado`)
+      const est = await estRes.json()
+      const postHeaders = { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` }
+
+      const startRes = await fetch(`http://127.0.0.1:${port}/api/produzir-semana`, {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ token: est.token, listaDias: ['2099-03-01', '2099-03-02', '2099-03-03'] }),
+      })
+      assert.equal(startRes.status, 200)
+      const startJson = await startRes.json()
+      assert.equal(startJson.ok, true)
+      assert.deepEqual(startJson.diasAdicionados, ['2099-03-01', '2099-03-02', '2099-03-03'])
+      assert.equal(startJson.fila.emAndamento, 1)
+      assert.equal(startJson.fila.pendentes, 2)
+      assert.equal(dispatched.length, 1)
+      assert.equal(dispatched[0].payload.dia, '2099-03-01')
+
+      const dupMissing = painel.resolveNextMissingDays(2, ['2099-03-01', '10:00'])
+      assert.equal(dupMissing.includes('2099-03-01'), false)
+      assert.equal(dupMissing.includes('2099-03-02'), false)
+
+      const cancelRes = await fetch(`http://127.0.0.1:${port}/api/produzir-semana/cancelar`, {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ token: est.token }),
+      })
+      assert.equal(cancelRes.status, 200)
+      const cancelJson = await cancelRes.json()
+      assert.equal(cancelJson.ok, true)
+      assert.equal(cancelJson.cancelados, 2)
+      assert.equal(cancelJson.fila.pendentes, 0)
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+      try {
+        releaseProductionLock(painel.db)
+        painel.db.prepare('DELETE FROM fila_producao_semanal').run()
+      } catch {}
+    }
+  })
+
+  it('acompanhar avança fila semanal sequencialmente quando dia anterior completa >= 2 peças e lock é liberado', async () => {
+    const day1 = '2099-04-01'
+    const day2 = '2099-04-02'
+    const dir1 = path.join(testLotsDir, day1)
+    fs.mkdirSync(dir1, { recursive: true })
+    const s1 = path.join(tempRoot, 'out', 'A-slide-01.jpg')
+
+    try {
+      enqueueWeeklyDays(db, [day1, day2])
+      claimNextWeeklyDay(db)
+      acquireProductionLock(db, { dia: day1, origem: 'fila-semanal', ttlSec: 900 })
+
+      const sent = []
+      const handle = acompanhar(db, (d, id) => getItem(db, testLotsDir, d, id), {
+        rootDir: fabricaRoot,
+        lotsDir: testLotsDir,
+        intervalMs: 600000,
+        nowClock: () => ['2099-03-20', '10:00'],
+        listItems: () => [],
+        listItemsForDay: (d) => (days(testLotsDir).includes(d) ? listItems(db, testLotsDir, d) : []),
+        changeState: (act, d, id, ver, val) => changeState(db, testLotsDir, testEnviosDir, act, d, id, ver, val),
+        cloudEnabled: () => false,
+        enviar: async (tipo, titulo, payload) => {
+          sent.push({ tipo, titulo, payload })
+          return { modo: 'mock' }
+        },
+      })
+      clearInterval(handle.timer)
+
+      // Enquanto lock está ativo e day1 incompleto, day2 não dispara
+      await handle.verificar()
+      assert.equal(sent.length, 0)
+
+      // Completa 2 peças de day1 e libera lock
+      fs.copyFileSync(s1, path.join(dir1, 'A-feed.jpg'))
+      fs.writeFileSync(path.join(dir1, 'A-legenda.txt'), 'Peça A.\n18+ · Beba com moderação.', 'utf8')
+      fs.copyFileSync(s1, path.join(dir1, 'B-story.jpg'))
+      fs.writeFileSync(path.join(dir1, 'B-legenda.txt'), 'Peça B.\n18+ · Beba com moderação.', 'utf8')
+      fs.writeFileSync(
+        path.join(dir1, 'lote.json'),
+        JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '18:30', titulo: 'P1' }, B: { formato: 'Story', hora: '12:30', titulo: 'P2' } } }),
+        'utf8'
+      )
+      releaseProductionLock(db)
+
+      await handle.verificar()
+      assert.equal(sent.length, 1)
+      assert.equal(sent[0].payload.dia, day2)
+      const qAfter = getWeeklyQueue(db)
+      const row1 = qAfter.dias.find((r) => r.dia === day1)
+      const row2 = qAfter.dias.find((r) => r.dia === day2)
+      assert.equal(row1.status, 'concluido')
+      assert.equal(row2.status, 'em_andamento')
+      assert.equal(getProductionLock(db)?.dia, day2)
+    } finally {
+      releaseProductionLock(db)
+      db.prepare('DELETE FROM fila_producao_semanal').run()
+    }
+  })
+
+  it('publicarNoInstagram suporta Reel MP4 válido em dry-run e rejeita MP4 corrompido', async () => {
+    const validMp4 = path.join(tempRoot, 'reel-ok.mp4')
+    const header = Buffer.alloc(256, 0)
+    header.writeUInt32BE(24, 0)
+    header.write('ftypisom', 4, 'ascii')
+    fs.writeFileSync(validMp4, header)
+
+    const badMp4 = path.join(tempRoot, 'reel-bad.mp4')
+    fs.writeFileSync(badMp4, Buffer.alloc(256, 0x41))
+
+    const dry = await publicarNoInstagram(
+      {
+        id: 'B',
+        dia: '2099-05-01',
+        versao: 'ver-reel-1',
+        formato: 'Reel',
+        legenda: 'Reel de degustação.\n18+ · Beba com moderação.',
+        midias: [validMp4],
+        midia: validMp4,
+      },
+      { dryRun: true }
+    )
+    assert.equal(dry.ok, true)
+    assert.equal(dry.dryRun, true)
+    assert.equal(dry.plan.tipo, 'REELS')
+    assert.equal(dry.plan.passos[0].passo, 'reel_container')
+    assert.equal(dry.plan.passos[0].payload.media_type, 'REELS')
+    assert.equal(dry.plan.passos[0].payload.share_to_feed, 'true')
+
+    await assert.rejects(
+      () =>
+        publicarNoInstagram(
+          {
+            id: 'B',
+            dia: '2099-05-01',
+            versao: 'ver-reel-2',
+            formato: 'Reel',
+            legenda: 'Inválido.\n18+ · Beba com moderação.',
+            midias: [badMp4],
+            midia: badMp4,
+          },
+          { dryRun: true }
+        ),
+      /MP4 inválido/i
+    )
+  })
+
+  it('lib/video.cjs valida manifesto de 12-20s e getVideoCapability retorna estrutura', () => {
+    const cap = getVideoCapability()
+    assert.equal(typeof cap.ffmpegDisponivel, 'boolean')
+    assert.equal(typeof cap.prontoParaReels, 'boolean')
+    assert.ok(typeof cap.recomendacao === 'string' && cap.recomendacao.length > 10)
+
+    const valid = validateReelManifest({
+      saida: path.join(tempRoot, 'out', 'B-reel.mp4'),
+      cenas: [
+        { imagem: 'cena1.jpg', duracaoSeg: 5 },
+        { imagem: 'cena2.jpg', duracaoSeg: 5 },
+        { imagem: 'cena3.jpg', duracaoSeg: 5 },
+      ],
+    })
+    assert.equal(valid.totalDuracao, 15)
+    assert.equal(valid.largura, 1080)
+    assert.equal(valid.altura, 1920)
+
+    assert.throws(
+      () =>
+        validateReelManifest({
+          saida: path.join(tempRoot, 'curto.mp4'),
+          cenas: [
+            { imagem: 'c1.jpg', duracaoSeg: 4 },
+            { imagem: 'c2.jpg', duracaoSeg: 4 },
+          ],
+        }),
+      /12s e 20s/i
+    )
+    assert.throws(
+      () =>
+        validateReelManifest({
+          saida: path.join(tempRoot, 'longo.mp4'),
+          cenas: [
+            { imagem: 'c1.jpg', duracaoSeg: 8 },
+            { imagem: 'c2.jpg', duracaoSeg: 8 },
+            { imagem: 'c3.jpg', duracaoSeg: 8 },
+          ],
+        }),
+      /12s e 20s/i
+    )
+  })
+
+  it('toggle video_fase2 atualiza 03-video em getStationsState e CLI (lib/cli.cjs) responde ajuda e video-status', () => {
+    try {
+      setConfig(db, 'video_fase2', 'true')
+      const activeStations = getStationsState(db)
+      const videoOn = activeStations.find((s) => s.id === '03-video')
+      assert.equal(videoOn.ativo, true)
+      assert.equal(videoOn.status, 'ocioso')
+
+      setConfig(db, 'video_fase2', 'false')
+      const offStations = getStationsState(db)
+      const videoOff = offStations.find((s) => s.id === '03-video')
+      assert.equal(videoOff.ativo, false)
+      assert.equal(videoOff.status, 'standby')
+
+      assert.equal(parseFlags(['estacao', '03-video', '--progresso=50']).flags.progresso, '50')
+      assert.match(cliHelp, /compor-reel/)
+
+      const ajudaOut = execFileSync(process.execPath, ['painel.cjs', 'ajuda'], {
+        cwd: fabricaRoot,
+        encoding: 'utf8',
+        env: { ...process.env, FABRICA_DB_PATH: tempDb },
+      })
+      assert.match(ajudaOut, /video-status/)
+
+      const statusOut = execFileSync(process.execPath, ['painel.cjs', 'video-status'], {
+        cwd: fabricaRoot,
+        encoding: 'utf8',
+        env: { ...process.env, FABRICA_DB_PATH: tempDb },
+      })
+      const parsed = JSON.parse(statusOut)
+      assert.equal(parsed.video_fase2, false)
+      assert.equal(typeof parsed.ffmpegDisponivel, 'boolean')
+    } finally {
+      setConfig(db, 'video_fase2', 'false')
+    }
   })
 })

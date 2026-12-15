@@ -288,6 +288,85 @@ async function agendarNaNuvem(db, lotsDir, dia, id, opts = {}) {
 }
 
 /**
+ * Verifica se a peça está ativamente sendo publicada na nuvem neste momento.
+ */
+async function assertNaoPublicandoNaNuvem(dia, id, opts = {}) {
+  const cfg = getSupabaseRestConfig(opts.env)
+  if (!cfg.enabled) return
+  const fetchImpl = opts.fetchImpl || fetch
+  const active = await restRequest(
+    cfg,
+    `fabrica_publicacoes_agendadas?select=id,estado&dia=eq.${encodeURIComponent(dia)}&peca_id=eq.${encodeURIComponent(id)}&estado=eq.publicando&limit=1`,
+    { method: 'GET' },
+    fetchImpl
+  )
+  if (Array.isArray(active) && active.length > 0) {
+    throw new Error('Esta peça está sendo publicada na nuvem neste instante; aguarde alguns segundos antes de editar.')
+  }
+}
+
+/**
+ * Atualiza legenda, horário e versão de uma peça já agendada na nuvem sem reenviar imagens,
+ * ou agenda na nuvem caso ainda não exista registro ativo.
+ */
+async function atualizarAgendamentoNaNuvem(db, lotsDir, dia, id, item, opts = {}) {
+  const cfg = getSupabaseRestConfig(opts.env)
+  if (!cfg.enabled) return { skipped: true }
+
+  const targetItem = item || getItem(db, lotsDir, dia, id)
+  insist(targetItem, 'Peça não encontrada para atualizar na nuvem.')
+
+  const fetchImpl = opts.fetchImpl || fetch
+  const agendadoParaIso = toCampoGrandeIso(targetItem.dia, targetItem.hora)
+
+  const active = await restRequest(
+    cfg,
+    `fabrica_publicacoes_agendadas?select=id,estado,versao&dia=eq.${encodeURIComponent(targetItem.dia)}&peca_id=eq.${encodeURIComponent(targetItem.id)}&estado=in.(agendada,publicando)&order=atualizado_em.desc&limit=5`,
+    { method: 'GET' },
+    fetchImpl
+  )
+
+  if ((active || []).some((r) => r.estado === 'publicando')) {
+    throw new Error('Esta peça está sendo publicada na nuvem neste instante; aguarde alguns segundos antes de editar.')
+  }
+
+  const activeRow = (active || []).find((r) => r.estado === 'agendada')
+  if (!activeRow) {
+    return agendarNaNuvem(db, lotsDir, targetItem.dia, targetItem.id, { ...opts, item: targetItem })
+  }
+
+  const updated = await restRequest(
+    cfg,
+    `fabrica_publicacoes_agendadas?id=eq.${encodeURIComponent(activeRow.id)}&estado=eq.agendada`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        versao: targetItem.versao,
+        legenda: targetItem.legenda || '',
+        agendado_para: agendadoParaIso,
+      }),
+    },
+    fetchImpl
+  )
+
+  if (!Array.isArray(updated) || updated.length === 0) {
+    throw new Error('Agendamento já estava em transição na nuvem; atualize o painel para conferir o status.')
+  }
+
+  const registro = formatRegistroNuvem(targetItem.hora)
+  registrarAgendamentoNuvemLocal(db, targetItem, registro, targetItem.hora || agendadoParaIso)
+
+  return {
+    ok: true,
+    updated: true,
+    row: updated[0],
+    registro,
+    agendadoPara: targetItem.hora || '',
+  }
+}
+
+/**
  * Consulta os registros mais recentes de agendamento/publicação na nuvem Supabase.
  */
 async function buscarStatusNuvem(filtros = [], opts = {}) {
@@ -308,12 +387,57 @@ async function buscarStatusNuvem(filtros = [], opts = {}) {
   return Array.isArray(rows) ? rows : []
 }
 
+/**
+ * Lista alertas não lidos gerados pela publicação automática na nuvem.
+ */
+async function listarAlertasNuvem(opts = {}) {
+  const cfg = getSupabaseRestConfig(opts.env)
+  if (!cfg.enabled) return []
+  const fetchImpl = opts.fetchImpl || fetch
+  const rows = await restRequest(
+    cfg,
+    'fabrica_alertas?select=id,tipo,severidade,titulo,mensagem,dia,peca_id,lido,webhook_enviado,criado_em&lido=eq.false&order=criado_em.desc&limit=20',
+    { method: 'GET' },
+    fetchImpl
+  )
+  return Array.isArray(rows) ? rows : []
+}
+
+/**
+ * Marca um alerta persistido no Supabase como visto/lido.
+ */
+async function marcarAlertaLidoNaNuvem(id, opts = {}) {
+  const cleanId = String(id || '').trim()
+  insist(cleanId, 'ID de alerta obrigatório.')
+  const cfg = getSupabaseRestConfig(opts.env)
+  if (!cfg.enabled) return { skipped: true }
+  const fetchImpl = opts.fetchImpl || fetch
+  const updated = await restRequest(
+    cfg,
+    `fabrica_alertas?id=eq.${encodeURIComponent(cleanId)}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        lido: true,
+        lido_em: new Date().toISOString(),
+      }),
+    },
+    fetchImpl
+  )
+  return { ok: true, row: Array.isArray(updated) ? updated[0] || null : updated }
+}
+
 module.exports = {
   agendarNaNuvem,
+  assertNaoPublicandoNaNuvem,
+  atualizarAgendamentoNaNuvem,
   buscarStatusNuvem,
   cancelarNaNuvem,
   cloudSchedulingEnabled,
   formatRegistroNuvem,
+  listarAlertasNuvem,
+  marcarAlertaLidoNaNuvem,
   registrarAgendamentoNuvemLocal,
   toCampoGrandeIso,
 }

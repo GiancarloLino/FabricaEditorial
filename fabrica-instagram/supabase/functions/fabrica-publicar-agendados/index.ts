@@ -10,7 +10,7 @@ interface ScheduledRow {
   dia: string;
   peca_id: "A" | "B" | "C";
   versao: string;
-  formato: "Feed" | "Carrossel" | "Story";
+  formato: "Feed" | "Carrossel" | "Story" | "Reel";
   titulo: string;
   vinho: string;
   conta: string;
@@ -50,6 +50,7 @@ function getConfig() {
   const accessToken = (Deno.env.get("META_ACCESS_TOKEN") ?? "").trim();
   const graphVersion = (Deno.env.get("META_GRAPH_VERSION") ?? "v26.0").trim();
   const storageBucket = (Deno.env.get("VINHEDO_SUPABASE_STORAGE_BUCKET") ?? "instagram-fabrica").trim();
+  const alertWebhookUrl = (Deno.env.get("FABRICA_ALERT_WEBHOOK_URL") ?? "").trim();
   return {
     supabaseUrl,
     serviceRoleKey,
@@ -58,6 +59,7 @@ function getConfig() {
     accessToken,
     graphVersion,
     storageBucket,
+    alertWebhookUrl,
   };
 }
 
@@ -324,6 +326,22 @@ async function publishToInstagram(
     );
     await waitContainerFinished(cfg.graphVersion, parent.id, cfg.accessToken);
     creationId = parent.id;
+  } else if (row.formato === "Reel") {
+    const container = await graphRequest<{ id: string }>(
+      cfg.graphVersion,
+      `${cfg.igUserId}/media`,
+      cfg.accessToken,
+      "POST",
+      {
+        media_type: "REELS",
+        video_url: media[0].publicUrl,
+        caption: row.legenda ?? "",
+        share_to_feed: "true",
+      },
+      { stage: "container", safeToRetry: true, retries: 2, timeoutMs: 25000 },
+    );
+    await waitContainerFinished(cfg.graphVersion, container.id, cfg.accessToken, 35, 3000);
+    creationId = container.id;
   } else {
     const container = await graphRequest<{ id: string }>(
       cfg.graphVersion,
@@ -365,6 +383,58 @@ async function publishToInstagram(
   }
 
   return { publicacaoId: published.id, permalink };
+}
+
+async function emitAlert(
+  cfg: ReturnType<typeof getConfig>,
+  alert: {
+    tipo: string;
+    severidade: "info" | "aviso" | "critico";
+    titulo: string;
+    mensagem: string;
+    dia?: string;
+    peca_id?: string;
+  },
+): Promise<void> {
+  let rowId = "";
+  try {
+    const inserted = await restRequest<Array<{ id: string }>>(cfg, "fabrica_alertas", {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({
+        tipo: alert.tipo,
+        severidade: alert.severidade,
+        titulo: alert.titulo,
+        mensagem: alert.mensagem,
+        dia: alert.dia ?? null,
+        peca_id: alert.peca_id ?? null,
+      }),
+    });
+    rowId = inserted?.[0]?.id ?? "";
+  } catch {
+    return;
+  }
+
+  if (cfg.alertWebhookUrl && cfg.alertWebhookUrl.startsWith("https://")) {
+    try {
+      const whRes = await fetch(cfg.alertWebhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          origem: "fabrica-instagram",
+          ...alert,
+          criado_em: new Date().toISOString(),
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (whRes.ok && rowId) {
+        await restRequest(cfg, `fabrica_alertas?id=eq.${encodeURIComponent(rowId)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ webhook_enviado: true }),
+        }).catch(() => {});
+      }
+    } catch {}
+  }
 }
 
 async function cleanupStorageObjects(
@@ -542,6 +612,19 @@ Deno.serve(async (req: Request) => {
           }),
         },
       );
+      if (!retryable) {
+        const isTokenErr = /código 190|OAuthException|expired|token|permissions/i.test(message);
+        await emitAlert(cfg, {
+          tipo: isTokenErr ? "token_meta" : "erro_publicacao",
+          severidade: "critico",
+          titulo: isTokenErr
+            ? `Token Meta requer atenção (${active.dia} ${active.peca_id})`
+            : `Falha ao publicar ${active.dia} · Peça ${active.peca_id}`,
+          mensagem: `${prefix}${message}`,
+          dia: active.dia,
+          peca_id: active.peca_id,
+        });
+      }
       resultados.push({
         id: active.id,
         dia: active.dia,

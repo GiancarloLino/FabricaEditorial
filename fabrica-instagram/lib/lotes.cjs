@@ -431,6 +431,86 @@ function changeState(db, lotsDir, enviosDir, action, dia, id, version, value = '
   }
 }
 
+/**
+ * Atualiza horário e/ou legenda da peça localmente preservando QA já aprovado
+ * e migrando o estado ativo em `fila` e `acompanhamento` para a nova versão SHA-256.
+ */
+function updatePieceFields(db, lotsDir, dia, id, expectedVersao, { hora, legenda } = {}) {
+  insist(DATE_PATTERN.test(dia) && /^[A-Z]$/.test(id) && days(lotsDir).includes(dia), 'Peça desconhecida.')
+  const before = getItem(db, lotsDir, dia, id)
+  insist(before && before.versao === expectedVersao, 'Peça ou versão inválida para edição.')
+  insist(['pendente', 'aprovado', 'ajuste'].includes(before.estado), 'Peça neste estado não pode ser editada diretamente.')
+
+  const nextHora = hora !== undefined ? String(hora || '').trim() : before.hora
+  if (hora !== undefined) {
+    insist(CLOCK_PATTERN.test(nextHora), 'Horário inválido. Informe no formato HH:MM.')
+    insist(!expired({ dia, hora: nextHora }), 'Esse horário já passou. Escolha um horário futuro no dia.')
+  }
+
+  const nextLegenda = legenda !== undefined ? String(legenda || '').replace(/\r\n/g, '\n').trim() : before.legenda
+  if (legenda !== undefined) {
+    insist(nextLegenda.length >= 1 && nextLegenda.length <= 2200, 'A legenda deve ter entre 1 e 2.200 caracteres.')
+  }
+
+  if (nextHora === before.hora && nextLegenda === before.legenda) {
+    return { changed: false, item: before, oldVersao: before.versao }
+  }
+
+  const dir = path.join(lotsDir, dia)
+  if (nextHora !== before.hora) {
+    const lotePath = path.join(dir, 'lote.json')
+    const meta = JSON.parse(fs.readFileSync(lotePath, 'utf8').replace(/^\uFEFF/, ''))
+    meta.pecas = meta.pecas || {}
+    meta.pecas[id] = meta.pecas[id] || {}
+    meta.pecas[id].hora = nextHora
+    fs.writeFileSync(lotePath, JSON.stringify(meta, null, 2) + '\n', 'utf8')
+  }
+  if (nextLegenda !== before.legenda) {
+    fs.writeFileSync(path.join(dir, `${id}-legenda.txt`), nextLegenda + '\n', 'utf8')
+  }
+
+  const after = getItem(db, lotsDir, dia, id)
+  insist(after, 'Falha ao recarregar peça após edição.')
+
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.prepare('UPDATE fila SET versao=? WHERE dia=? AND id=? AND versao=?').run(after.versao, dia, id, before.versao)
+
+    const prevTrack = db.prepare('SELECT * FROM acompanhamento WHERE dia=? AND id=? AND versao=?').get(dia, id, before.versao)
+    if (prevTrack) {
+      const isCloud = String(prevTrack.registroAgendamento || '').startsWith('Nuvem Supabase')
+      const nextAgPara = isCloud ? nextHora : prevTrack.agendadoPara
+      const nextReg = isCloud ? `Nuvem Supabase · ${nextHora} CG` : prevTrack.registroAgendamento
+      db.prepare(`
+        INSERT OR REPLACE INTO acompanhamento
+        (dia,id,versao,agendadoEm,agendadoPara,registroAgendamento,confirmadoEm,publicacaoId,permalink,qaStatus,qaNotas,qaAtualizadoEm)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+      `).run(
+        dia,
+        id,
+        after.versao,
+        prevTrack.agendadoEm || null,
+        nextAgPara || null,
+        nextReg || null,
+        prevTrack.confirmadoEm || null,
+        prevTrack.publicacaoId || null,
+        prevTrack.permalink || null,
+        prevTrack.qaStatus || null,
+        prevTrack.qaNotas || null,
+        prevTrack.qaAtualizadoEm || null
+      )
+    }
+
+    db.prepare('DELETE FROM avisos_aprovacao WHERE versao=?').run(before.versao)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+
+  return { changed: true, item: getItem(db, lotsDir, dia, id), oldVersao: before.versao }
+}
+
 module.exports = {
   CLOCK_PATTERN,
   DATE_PATTERN,
@@ -447,4 +527,5 @@ module.exports = {
   listItems,
   localDateTime,
   recordQa,
+  updatePieceFields,
 }

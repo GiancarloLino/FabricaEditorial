@@ -75,11 +75,16 @@
     acervoFilter: 'all',
     acervoUrlDrafts: new Map(),
     pieceNotes: new Map(),
+    pieceEdits: new Map(),
     carouselSlide: new Map(),
     dryRunPlans: new Map(),
     healthOpen: false,
     healthTest: null,
     healthTesting: false,
+    alertas: [],
+    webhookConfigurado: false,
+    metrics: null,
+    metricsLoading: false,
     sseStatus: navigator.onLine === false ? 'offline' : 'connecting',
     eventSource: null,
     reconnectTimer: null,
@@ -175,6 +180,13 @@
       throw err
     }
     return data
+  }
+
+  function apiPost(url, payload = {}) {
+    return apiJson(url, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
   }
 
   function readFileAsDataUrl(file) {
@@ -713,6 +725,8 @@
     const saude = state.snapshot?.saude || {}
     const supa = saude.supabase || {}
     const meta = saude.meta || {}
+    const video = saude.video || {}
+    const videoAtivo = state.snapshot?.config?.video_fase2 === 'true'
     const pendencias = Array.isArray(saude.pendencias) ? saude.pendencias : []
     const cat = state.catalog
 
@@ -756,6 +770,19 @@
             }
           </ul>
         </div>
+        <div class="health-box">
+          <div class="health-box-head">
+            <h3 class="health-box-title">Fase 2 · Vídeo / Reels (03-video)</h3>
+            <span class="status-pill ${video.ffmpegDisponivel ? 'is-green' : 'is-amber'}">${video.ffmpegDisponivel ? 'FFmpeg pronto' : 'FFmpeg não instalado'}</span>
+          </div>
+          <ul class="health-checklist">
+            ${checkRow(videoAtivo, videoAtivo ? 'Estação 03-video ativa para Reels' : 'Standby (Fase 1: Feed, Carrossel e Story)')}
+            ${checkRow(Boolean(video.ffmpegDisponivel), video.recomendacao || 'Motor de vídeo verificado')}
+          </ul>
+          <div class="health-box-actions">
+            <button type="button" id="btn-toggle-video-fase2" class="btn btn-secondary btn-sm">${videoAtivo ? 'Pausar Fase 2 (Standby)' : 'Ativar Fase 2 (Reels)'}</button>
+          </div>
+        </div>
       </div>
       <div class="health-close-row">
         <button type="button" id="btn-test-connections" class="btn btn-primary btn-sm" ${state.healthTesting ? 'disabled' : ''}>${state.healthTesting ? 'Testando conexões...' : 'Testar conexão agora'}</button>
@@ -767,7 +794,22 @@
         <div class="qa-note-box ${state.healthTest.ok ? 'is-aprovado' : 'is-reprovado'}">
           <strong>Teste em tempo real (${esc(formatTimeShort(state.healthTest.verificadoEm))}):</strong>
           <div>• Supabase Storage: ${esc(state.healthTest.supabase?.mensagem || '')}</div>
-          <div>• Meta Graph API: ${esc(state.healthTest.meta?.mensagem || '')}</div>
+          <div>• Meta Graph API: ${esc(state.healthTest.meta?.mensagem || '')}${
+              state.healthTest.meta?.followersCount !== null && state.healthTest.meta?.followersCount !== undefined
+                ? ` · ${state.healthTest.meta.followersCount} seguidores · ${state.healthTest.meta.mediaCount ?? 0} posts`
+                : ''
+            }</div>
+          ${
+            Array.isArray(state.healthTest.meta?.permissoes) && state.healthTest.meta.permissoes.length
+              ? `<div>• Permissões ativas: ${state.healthTest.meta.permissoes.map((p) => `<code>${esc(p)}</code>`).join(' ')}</div>`
+              : ''
+          }
+          ${
+            Array.isArray(state.healthTest.meta?.avisos) && state.healthTest.meta.avisos.length
+              ? state.healthTest.meta.avisos.map((a) => `<div>• Aviso: ${esc(a)}</div>`).join('')
+              : ''
+          }
+          <div>• Alerta externo (Webhook): ${state.webhookConfigurado ? 'Ativo (FABRICA_ALERT_WEBHOOK_URL)' : 'Apenas no painel (opcional: configure FABRICA_ALERT_WEBHOOK_URL no Supabase para WhatsApp/e-mail)'}</div>
         </div>
       `
           : ''
@@ -799,6 +841,13 @@
       closeBtn.addEventListener('click', () => {
         state.healthOpen = false
         renderTopbar()
+      })
+    }
+    const videoToggleBtn = document.getElementById('btn-toggle-video-fase2')
+    if (videoToggleBtn) {
+      videoToggleBtn.addEventListener('click', () => {
+        const nextVal = state.snapshot?.config?.video_fase2 === 'true' ? 'false' : 'true'
+        updateConfig({ video_fase2: nextVal }, videoToggleBtn)
       })
     }
   }
@@ -1059,6 +1108,64 @@
         summaryEl.textContent = 'Consultando estoque e fotos locais...'
       }
     }
+
+    renderWeeklyBatchBar()
+  }
+
+  function renderWeeklyBatchBar() {
+    const bar = document.getElementById('weekly-batch-bar')
+    if (!bar) return
+    const snap = state.snapshot || {}
+    const pausada = snap.config?.pausada === 'true'
+    const fila = snap.filaSemanal || null
+    const diasList = Array.isArray(fila?.dias) ? fila.dias : []
+    const total = Number(fila?.total) || 0
+    const concluidos = Number(fila?.concluidos) || 0
+    const pendentes = Number(fila?.pendentes) || 0
+    const emAndamento = diasList.find((d) => d.status === 'em_andamento')
+    const proximo = diasList.find((d) => d.status === 'pendente')
+    const focusDay = emAndamento || proximo || null
+    const focusBr = focusDay?.dia ? focusDay.dia.slice(5).split('-').reverse().join('/') : ''
+    const pct = total > 0 ? Math.max(0, Math.min(100, Math.round(((concluidos + (emAndamento ? 0.5 : 0)) / total) * 100))) : 0
+
+    bar.innerHTML = `
+      <div class="weekly-batch-actions">
+        <span class="weekly-batch-caption">Lote semanal:</span>
+        <button type="button" id="btn-produce-3d" class="btn btn-secondary btn-sm" ${pausada ? 'disabled' : ''}>Produzir 3 dias</button>
+        <button type="button" id="btn-produce-7d" class="btn btn-secondary btn-sm" ${pausada ? 'disabled' : ''}>Produzir 7 dias</button>
+        ${
+          pendentes > 0
+            ? `<button type="button" id="btn-cancel-week" class="btn btn-danger btn-sm">Cancelar fila pendente (${pendentes})</button>`
+            : ''
+        }
+      </div>
+      ${
+        total > 0
+          ? `
+        <div class="weekly-queue-status">
+          <div class="weekly-queue-meta">
+            <span class="weekly-queue-label">Fila semanal: <strong>${concluidos}/${total} dias</strong>${focusBr ? ` · ${emAndamento ? 'Em andamento' : 'Próximo'}: ${esc(focusBr)}` : ' · Concluída'}</span>
+          </div>
+          <div class="weekly-queue-track" aria-hidden="true">
+            <div class="weekly-queue-fill" data-pct="${pct}"></div>
+          </div>
+        </div>
+      `
+          : ''
+      }
+    `
+
+    const fillEl = bar.querySelector('.weekly-queue-fill')
+    if (fillEl) {
+      fillEl.style.width = `${Number(fillEl.dataset.pct) || 0}%`
+    }
+
+    const btn3 = document.getElementById('btn-produce-3d')
+    const btn7 = document.getElementById('btn-produce-7d')
+    const btnCancel = document.getElementById('btn-cancel-week')
+    if (btn3) btn3.addEventListener('click', () => triggerProduceWeek(3, btn3))
+    if (btn7) btn7.addEventListener('click', () => triggerProduceWeek(7, btn7))
+    if (btnCancel) btnCancel.addEventListener('click', () => triggerCancelWeeklyQueue(btnCancel))
   }
 
   // ---------------- Approval Desk & Carousel ----------------
@@ -1166,11 +1273,11 @@
     const slides = Array.isArray(peca.slides) ? peca.slides : []
     const baseSrc = `/midia/${encodeURIComponent(peca.dia)}/${encodeURIComponent(peca.id)}/${encodeURIComponent(peca.versao)}`
 
-    if (peca.formato === 'Reel') {
+    if (peca.tipo === 'video/mp4' || peca.formato === 'Reel') {
       return `
         <div class="media-stage">
           <div class="media-viewport">
-            <video controls preload="metadata" src="${baseSrc}/0"></video>
+            <video class="piece-media-video" controls playsinline preload="metadata" src="${baseSrc}/0"></video>
           </div>
         </div>
       `
@@ -1280,6 +1387,8 @@
         const locked = p.expirada || ['descartado', 'reservado', 'agendada', 'incerto', 'publicado'].includes(p.estado)
         const canPublish = !p.expirada && ['pendente', 'aprovado'].includes(p.estado)
         const canRecoverUncertain = p.estado === 'incerto'
+        const canEditInline = ['pendente', 'aprovado', 'ajuste'].includes(p.estado) && (!p.expirada || p.dia === state.snapshot?.hoje)
+        const editState = state.pieceEdits.get(key) || null
         const savedNote = state.pieceNotes.has(key) ? state.pieceNotes.get(key) : ''
         const dryPlan = state.dryRunPlans.get(key)
         const stateLabel = p.expirada && p.estado === 'pendente' ? 'Horário expirado' : PIECE_LABELS[p.estado] || p.estado
@@ -1325,11 +1434,51 @@
                   <div class="caption-head">
                     <span class="caption-label">${p.formato === 'Story' ? 'Transcrição do Story (texto na imagem · Stories via API não levam legenda)' : `Legenda para ${esc(p.conta || '@vinhedovirtual')}`}</span>
                     <div class="caption-meta">
-                      <span class="caption-count">${String(p.legenda || '').length} / 2.200</span>
+                      <span class="caption-count" data-caption-count="${esc(key)}">${String(editState?.open && p.formato !== 'Story' ? editState.legenda : p.legenda || '').length} / 2.200</span>
+                      ${
+                        canEditInline
+                          ? `<button type="button" class="btn btn-secondary btn-sm" data-toggle-edit="${esc(key)}">${editState?.open ? 'Fechar edição' : p.formato === 'Story' ? 'Editar horário' : 'Editar'}</button>`
+                          : ''
+                      }
                       <button type="button" class="btn btn-secondary btn-sm" data-copy-caption="${esc(key)}">Copiar legenda</button>
                     </div>
                   </div>
-                  <p class="caption-text">${esc(p.legenda)}</p>
+                  ${
+                    editState?.open
+                      ? `
+                    <div class="inline-edit-panel">
+                      <div class="inline-edit-row">
+                        <label class="inline-edit-label" for="edit-hora-${esc(p.dia)}-${esc(p.id)}">Horário (CG)</label>
+                        <input
+                          id="edit-hora-${esc(p.dia)}-${esc(p.id)}"
+                          type="time"
+                          class="inline-edit-time"
+                          data-edit-hora="${esc(key)}"
+                          value="${esc(editState.hora ?? p.hora ?? '')}"
+                        />
+                      </div>
+                      ${
+                        p.formato !== 'Story'
+                          ? `
+                        <label class="inline-edit-label" for="edit-legenda-${esc(p.dia)}-${esc(p.id)}">Legenda do post</label>
+                        <textarea
+                          id="edit-legenda-${esc(p.dia)}-${esc(p.id)}"
+                          class="decision-textarea caption-edit-textarea"
+                          maxlength="2200"
+                          data-edit-legenda="${esc(key)}"
+                        >${esc(editState.legenda ?? p.legenda ?? '')}</textarea>
+                      `
+                          : `<p class="inline-edit-hint">Stories via API exibem apenas o texto da imagem; aqui você ajusta o horário de envio.</p>`
+                      }
+                      <div class="field-error" data-edit-error="${esc(key)}" hidden></div>
+                      <div class="inline-edit-actions">
+                        <button type="button" class="btn btn-primary btn-sm" data-save-edit="${esc(key)}">Salvar alterações</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-cancel-edit="${esc(key)}">Cancelar</button>
+                      </div>
+                    </div>
+                  `
+                      : `<p class="caption-text">${esc(p.legenda)}</p>`
+                  }
                 </div>
 
                 ${
@@ -1480,6 +1629,113 @@
           }, 1800)
         } catch {
           showToast('Não foi possível copiar automaticamente. Selecione o texto da legenda.', 'error')
+        }
+      })
+    })
+
+    // Inline caption & time editing
+    container.querySelectorAll('[data-toggle-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.toggleEdit
+        const p = byKey.get(key)
+        if (!p) return
+        const current = state.pieceEdits.get(key)
+        if (current?.open) {
+          state.pieceEdits.delete(key)
+        } else {
+          state.pieceEdits.set(key, { open: true, hora: p.hora || '', legenda: p.legenda || '' })
+        }
+        renderPieces()
+      })
+    })
+
+    container.querySelectorAll('[data-cancel-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.pieceEdits.delete(btn.dataset.cancelEdit)
+        renderPieces()
+      })
+    })
+
+    container.querySelectorAll('[data-edit-hora]').forEach((input) => {
+      input.addEventListener('input', () => {
+        const key = input.dataset.editHora
+        const cur = state.pieceEdits.get(key) || { open: true }
+        cur.hora = input.value
+        state.pieceEdits.set(key, cur)
+        const errEl = container.querySelector(`[data-edit-error="${CSS.escape(key)}"]`)
+        if (errEl) errEl.hidden = true
+      })
+    })
+
+    container.querySelectorAll('[data-edit-legenda]').forEach((ta) => {
+      ta.addEventListener('input', () => {
+        const key = ta.dataset.editLegenda
+        const cur = state.pieceEdits.get(key) || { open: true }
+        cur.legenda = ta.value
+        state.pieceEdits.set(key, cur)
+        const countEl = container.querySelector(`[data-caption-count="${CSS.escape(key)}"]`)
+        if (countEl) countEl.textContent = `${String(ta.value || '').trim().length} / 2.200`
+        const errEl = container.querySelector(`[data-edit-error="${CSS.escape(key)}"]`)
+        if (errEl) errEl.hidden = true
+      })
+    })
+
+    container.querySelectorAll('[data-save-edit]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const key = btn.dataset.saveEdit
+        const p = byKey.get(key)
+        const draft = state.pieceEdits.get(key)
+        if (!p || !draft) return
+
+        const errEl = container.querySelector(`[data-edit-error="${CSS.escape(key)}"]`)
+        const showEditErr = (msg) => {
+          if (errEl) {
+            errEl.textContent = msg
+            errEl.hidden = false
+          }
+        }
+
+        const hora = String(draft.hora || '').trim()
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) {
+          showEditErr('Informe um horário válido no formato HH:MM.')
+          return
+        }
+
+        const legenda = p.formato === 'Story' ? undefined : String(draft.legenda || '').trim()
+        if (legenda !== undefined && (!legenda.length || legenda.length > 2200)) {
+          showEditErr('A legenda deve ter entre 1 e 2.200 caracteres.')
+          return
+        }
+
+        setBusy(btn, true, 'Salvando...')
+        try {
+          const res = await apiJson('/api/pecas/editar', {
+            method: 'POST',
+            body: JSON.stringify({
+              token: state.token,
+              dia: p.dia,
+              id: p.id,
+              versao: p.versao,
+              hora,
+              legenda,
+            }),
+          })
+          state.pieceEdits.delete(key)
+          const cloudSynced = Boolean(res?.nuvem?.updated || res?.nuvem?.scheduled)
+          showToast(
+            cloudSynced
+              ? `Peça ${p.id} atualizada e sincronizada na nuvem!`
+              : res?.changed
+              ? `Peça ${p.id} atualizada com sucesso.`
+              : `Nenhuma alteração pendente na peça ${p.id}.`,
+            'success'
+          )
+          await refreshSnapshot()
+        } catch (err) {
+          showEditErr(err.message)
+          showBanner(err.message, 'error')
+        } finally {
+          setBusy(btn, false)
         }
       })
     })
@@ -2386,6 +2642,206 @@
   }
 
   // ---------------- Data & SSE Sync ----------------
+  async function refreshAlerts() {
+    try {
+      const res = await apiJson('/api/alertas')
+      state.alertas = Array.isArray(res?.alertas) ? res.alertas : []
+      state.webhookConfigurado = Boolean(res?.webhookConfigurado)
+      renderCloudAlerts()
+      if (state.healthOpen) renderHealthPanel()
+    } catch {}
+  }
+
+  function renderCloudAlerts() {
+    const bar = document.getElementById('cloud-alerts-bar')
+    if (!bar) return
+    const list = Array.isArray(state.alertas) ? state.alertas : []
+    if (!list.length) {
+      bar.hidden = true
+      bar.innerHTML = ''
+      return
+    }
+    bar.hidden = false
+    bar.innerHTML = list
+      .map(
+        (al) => `
+        <div class="cloud-alert-card is-${esc(al.severidade || 'aviso')}">
+          <div class="cloud-alert-body">
+            <strong>${esc(al.titulo || 'Alerta da Fábrica')}</strong>
+            <span>${esc(al.mensagem || '')}</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" data-dismiss-alert="${esc(al.id)}">Marcar como visto</button>
+        </div>
+      `
+      )
+      .join('')
+    bar.querySelectorAll('[data-dismiss-alert]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.dismissAlert
+        setBusy(btn, true, 'Salvando...')
+        try {
+          await apiPost('/api/alertas/ler', { token: state.token, id })
+          state.alertas = state.alertas.filter((a) => a.id !== id)
+          renderCloudAlerts()
+        } catch (err) {
+          showToast(err.message, 'error')
+        } finally {
+          setBusy(btn, false)
+        }
+      })
+    })
+  }
+
+  async function refreshMetrics() {
+    try {
+      const data = await apiJson('/api/metricas')
+      state.metrics = data
+      renderMetricsPanel()
+    } catch {}
+  }
+
+  function renderMetricsPanel() {
+    const el = document.getElementById('metrics-section')
+    if (!el) return
+    const m = state.metrics
+
+    if (!m) {
+      el.innerHTML = `
+        <div class="section-head-compact">
+          <h2 class="section-kicker">Desempenho @vinhedovirtual</h2>
+          <span class="catalog-summary">Carregando métricas recentes...</span>
+        </div>
+      `
+      return
+    }
+
+    const conta = m.conta
+    const contaSummary = conta
+      ? `@${conta.username || 'vinhedovirtual'}${conta.followers_count !== null && conta.followers_count !== undefined ? ` · ${conta.followers_count} seguidores` : ''}${conta.media_count !== null && conta.media_count !== undefined ? ` · ${conta.media_count} posts` : ''}`
+      : `${m.totalPosts || 0} posts analisados`
+
+    const topHtml = (m.topPosts || []).length
+      ? (m.topPosts || [])
+          .map((p) => {
+            const href = safeHref(p.permalink)
+            const titleText = esc(p.vinho ? `${p.vinho} · ${p.titulo || ''}` : p.titulo || p.formato)
+            const stats = [
+              `${p.like_count ?? 0} curtidas`,
+              `${p.comments_count ?? 0} coment.`,
+              p.reach !== null && p.reach !== undefined ? `${p.reach} alcance` : null,
+              p.saved !== null && p.saved !== undefined ? `${p.saved} salv.` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+            return `
+              <li class="metrics-row">
+                <div class="metrics-row-main">
+                  <span class="piece-format-tag">${esc(p.formato || 'Post')}</span>
+                  ${href ? `<a class="metrics-post-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${titleText}</a>` : `<span>${titleText}</span>`}
+                </div>
+                <span class="metrics-row-stats">${esc(stats)}</span>
+              </li>
+            `
+          })
+          .join('')
+      : '<li class="metrics-empty">Nenhuma métrica sincronizada ainda. Clique em "Atualizar métricas".</li>'
+
+    const formatHtml = (m.porFormato || []).length
+      ? (m.porFormato || [])
+          .map(
+            (f) => `
+            <li class="metrics-row">
+              <strong>${esc(f.formato)} (${f.posts})</strong>
+              <span class="metrics-row-stats">média ${f.mediaLikes} curtidas · ${f.mediaComentarios} coment.${f.mediaAlcance !== null && f.mediaAlcance !== undefined ? ` · ${f.mediaAlcance} alcance` : ''}</span>
+            </li>
+          `
+          )
+          .join('')
+      : '<li class="metrics-empty">Sem dados por formato ainda.</li>'
+
+    const winesHtml = (m.melhoresVinhos || []).length
+      ? `
+        <div class="metrics-wines-strip">
+          <strong>Vinhos em destaque:</strong>
+          ${(m.melhoresVinhos || [])
+            .map((w) => `<span class="metrics-wine-chip">${esc(w.vinho)} (${w.mediaLikes}♥ / ${w.mediaComentarios}💬)</span>`)
+            .join('')}
+        </div>
+      `
+      : ''
+
+    el.innerHTML = `
+      <div class="section-head-compact">
+        <div>
+          <h2 class="section-kicker">Desempenho @vinhedovirtual</h2>
+          <span class="catalog-summary">${esc(contaSummary)}${m.ultimaColetaEm ? ` · atualizado às ${esc(formatTimeShort(m.ultimaColetaEm))}` : ''}</span>
+        </div>
+        <button type="button" id="btn-sync-metrics" class="btn btn-secondary btn-sm" ${state.metricsLoading ? 'disabled' : ''}>${state.metricsLoading ? 'Atualizando...' : 'Atualizar métricas'}</button>
+      </div>
+
+      <div class="metrics-stats-grid">
+        <div class="metrics-stat-card">
+          <span class="metrics-stat-label">Posts analisados</span>
+          <strong class="metrics-stat-value">${m.totalPosts || 0}</strong>
+        </div>
+        <div class="metrics-stat-card">
+          <span class="metrics-stat-label">Média de curtidas</span>
+          <strong class="metrics-stat-value">${m.mediaLikes ?? 0}</strong>
+        </div>
+        <div class="metrics-stat-card">
+          <span class="metrics-stat-label">Média de comentários</span>
+          <strong class="metrics-stat-value">${m.mediaComentarios ?? 0}</strong>
+        </div>
+        ${
+          m.insightsDisponivel && m.mediaAlcance !== null && m.mediaAlcance !== undefined
+            ? `
+          <div class="metrics-stat-card">
+            <span class="metrics-stat-label">Alcance médio</span>
+            <strong class="metrics-stat-value">${m.mediaAlcance}</strong>
+          </div>
+        `
+            : ''
+        }
+      </div>
+
+      <div class="metrics-columns">
+        <div class="metrics-subcard">
+          <h3 class="metrics-subtitle">Melhores posts recentes</h3>
+          <ul class="metrics-list">${topHtml}</ul>
+        </div>
+        <div class="metrics-subcard">
+          <h3 class="metrics-subtitle">Comparativo por formato</h3>
+          <ul class="metrics-list">${formatHtml}</ul>
+          ${winesHtml}
+        </div>
+      </div>
+
+      ${
+        !m.insightsDisponivel && m.totalPosts > 0
+          ? '<p class="metrics-hint">Alcance, salvamentos e compartilhamentos serão exibidos automaticamente quando a permissão <code>instagram_manage_insights</code> estiver ativa no token Meta.</p>'
+          : ''
+      }
+    `
+
+    const syncBtn = document.getElementById('btn-sync-metrics')
+    if (syncBtn) {
+      syncBtn.addEventListener('click', async () => {
+        state.metricsLoading = true
+        renderMetricsPanel()
+        try {
+          const res = await apiPost('/api/metricas/sincronizar', { token: state.token })
+          if (res?.resumo) state.metrics = res.resumo
+          showToast(`Métricas sincronizadas (${res?.sincronizados ?? 0} posts)!`, 'success')
+        } catch (err) {
+          showToast(err.message, 'error')
+        } finally {
+          state.metricsLoading = false
+          renderMetricsPanel()
+        }
+      })
+    }
+  }
+
   async function refreshCatalog() {
     try {
       const dia = state.snapshot?.lote?.diaAtual || ''
@@ -2523,6 +2979,16 @@
         return
       }
 
+      if (msg.tipo === 'alerta') {
+        refreshAlerts().catch(() => {})
+        return
+      }
+
+      if (msg.tipo === 'metricas') {
+        refreshMetrics().catch(() => {})
+        return
+      }
+
       if (msg.tipo === 'estacao') {
         const list = state.snapshot?.estacoes || []
         const idx = list.findIndex((s) => s.id === msg.estacao)
@@ -2551,12 +3017,25 @@
 
       if (msg.tipo === 'config' && msg.config) {
         state.snapshot.config = msg.config
+        if (Array.isArray(msg.estacoes)) {
+          state.snapshot.estacoes = msg.estacoes
+          renderStudioAndConveyor()
+        }
         renderTopbar()
         if (state.activeStationId) renderDrawerHeader()
         return
       }
 
       if (msg.tipo === 'lote' || msg.tipo === 'despacho' || msg.tipo === 'agente-doc') {
+        scheduleRefresh()
+        return
+      }
+
+      if (msg.tipo === 'fila-semanal') {
+        if (msg.fila) {
+          state.snapshot.filaSemanal = msg.fila
+          renderWeeklyBatchBar()
+        }
         scheduleRefresh()
       }
     }
@@ -2581,7 +3060,12 @@
         body: JSON.stringify({ token: state.token, ...patch }),
       })
       state.snapshot.config = res.config
+      if (Array.isArray(res.estacoes)) {
+        state.snapshot.estacoes = res.estacoes
+        renderStudioAndConveyor()
+      }
       renderTopbar()
+      renderWeeklyBatchBar()
       if (state.activeStationId) renderDrawerHeader()
       showToast('Configuração da fábrica atualizada.', 'success')
     } catch (err) {
@@ -2620,6 +3104,51 @@
     }
   }
 
+  function triggerProduceWeek(dias, btn) {
+    openConfirm({
+      title: `Produzir próximos ${dias} dias faltantes em sequência?`,
+      description: `Os próximos ${dias} dias sem lote completo serão adicionados à fila semanal e produzidos um por vez, começando pelo próximo dia pendente.`,
+      confirmLabel: `Enfileirar ${dias} dias`,
+      onConfirm: async () => {
+        setBusy(btn, true, 'Enfileirando...')
+        try {
+          const res = await apiJson('/api/produzir-semana', {
+            method: 'POST',
+            body: JSON.stringify({ token: state.token, dias }),
+          })
+          if (res.fila) state.snapshot.filaSemanal = res.fila
+          const listLabel = Array.isArray(res.diasAdicionados) ? res.diasAdicionados.join(', ') : `${dias} dias`
+          showToast(`Fila semanal iniciada (${listLabel}).`, 'success')
+          refreshSnapshot().catch(() => {})
+        } catch (err) {
+          showBanner(err.message, 'error')
+        } finally {
+          setBusy(btn, false)
+          renderWeeklyBatchBar()
+          renderTopbar()
+        }
+      },
+    })
+  }
+
+  async function triggerCancelWeeklyQueue(btn) {
+    setBusy(btn, true, 'Cancelando...')
+    try {
+      const res = await apiJson('/api/produzir-semana/cancelar', {
+        method: 'POST',
+        body: JSON.stringify({ token: state.token }),
+      })
+      if (res.fila) state.snapshot.filaSemanal = res.fila
+      showToast(`Fila pendente cancelada (${res.cancelados || 0} dia(s)).`, 'success')
+      refreshSnapshot().catch(() => {})
+    } catch (err) {
+      showBanner(err.message, 'error')
+    } finally {
+      setBusy(btn, false)
+      renderWeeklyBatchBar()
+    }
+  }
+
   async function triggerStation(btn) {
     if (!state.activeStationId) return
     setBusy(btn, true, 'Acionando...')
@@ -2643,8 +3172,10 @@
 
   function renderAll() {
     renderTopbar()
+    renderCloudAlerts()
     renderStudioAndConveyor()
     renderWeeklyStrip()
+    renderMetricsPanel()
     renderPieces()
     if (state.activeStationId) renderDrawerHeader()
   }
@@ -2797,6 +3328,8 @@
   renderAll()
   connectSse()
   refreshCatalog()
+  refreshAlerts()
+  refreshMetrics()
 
   if (boot.notice) {
     showToast(boot.notice, 'success')

@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { DEFAULT_SUPABASE_URL } = require('./catalogo.cjs')
+const { getVideoCapability } = require('./video.cjs')
 
 function getIntegrationHealth() {
   const supabaseUrl = (process.env.VINHEDO_SUPABASE_URL || DEFAULT_SUPABASE_URL).trim()
@@ -29,6 +30,7 @@ function getIntegrationHealth() {
       graphVersion: metaVersion,
       prontaParaPublicar: metaPronta && storagePronto,
     },
+    video: getVideoCapability(),
     pendencias: [
       ...(!supabaseService ? ['Preencher VINHEDO_SUPABASE_SERVICE_ROLE_KEY em fabrica-instagram/.env.local (Storage temporário para Meta)'] : []),
       ...(!metaIgUserId ? ['Preencher META_IG_USER_ID (ID da conta Instagram Business @vinhedovirtual)'] : []),
@@ -193,7 +195,7 @@ async function graphGet(endpoint, token, opts = {}) {
   return data
 }
 
-async function waitContainerFinished(baseUrl, containerId, token, maxAttempts = 15) {
+async function waitContainerFinished(baseUrl, containerId, token, maxAttempts = 15, delayMs = 2000) {
   let transientErrors = 0
   for (let i = 0; i < maxAttempts; i++) {
     let info
@@ -207,7 +209,7 @@ async function waitContainerFinished(baseUrl, containerId, token, maxAttempts = 
     } catch (err) {
       if (err?.safeToRetry && transientErrors < 3) {
         transientErrors += 1
-        await new Promise((r) => setTimeout(r, 2000))
+        await new Promise((r) => setTimeout(r, delayMs))
         continue
       }
       throw err
@@ -219,7 +221,7 @@ async function waitContainerFinished(baseUrl, containerId, token, maxAttempts = 
         safeToRetry: false,
       })
     }
-    await new Promise((r) => setTimeout(r, 2000))
+    await new Promise((r) => setTimeout(r, delayMs))
   }
   throw makeStageError(`Timeout aguardando processamento do container ${containerId} na Meta.`, {
     stage: 'container_status',
@@ -237,6 +239,17 @@ function validateReservationFiles(reserva) {
     if (/\.jpe?g$/i.test(f) && !(buf[0] === 0xff && buf[1] === 0xd8)) {
       throw new Error('Arquivo JPEG inválido (magic bytes): ' + f)
     }
+    if (/\.mp4$/i.test(f) || reserva.formato === 'Reel') {
+      if (buf.length > 100 * 1024 * 1024) {
+        throw new Error('Arquivo MP4 excede o limite de 100 MB: ' + f)
+      }
+      if (!(buf.length >= 12 && buf.subarray(4, 8).toString('ascii') === 'ftyp')) {
+        throw new Error('Arquivo MP4 inválido (magic bytes): ' + f)
+      }
+    }
+  }
+  if (reserva.formato === 'Reel' && (files.length !== 1 || !/\.mp4$/i.test(files[0]))) {
+    throw new Error('Reel no Instagram exige exatamente 1 arquivo .mp4.')
   }
   if (reserva.formato === 'Carrossel' && (files.length < 2 || files.length > 10)) {
     throw new Error('Carrossel no Instagram exige entre 2 e 10 slides.')
@@ -288,6 +301,27 @@ async function publicarNoInstagram(reserva, { dryRun = false } = {}) {
               passo: 'story_container',
               endpoint: `${baseUrl}/${igUserId}/media`,
               payload: { media_type: 'STORIES', image_url: simulatedUrls[0] },
+            },
+            {
+              passo: 'publish',
+              endpoint: `${baseUrl}/${igUserId}/media_publish`,
+              payload: { creation_id: '<container_id>' },
+            },
+          ],
+        }
+      : reserva.formato === 'Reel'
+      ? {
+          tipo: 'REELS',
+          passos: [
+            {
+              passo: 'reel_container',
+              endpoint: `${baseUrl}/${igUserId}/media`,
+              payload: {
+                media_type: 'REELS',
+                video_url: simulatedUrls[0],
+                caption: reserva.legenda,
+                share_to_feed: 'true',
+              },
             },
             {
               passo: 'publish',
@@ -362,6 +396,20 @@ async function publicarNoInstagram(reserva, { dryRun = false } = {}) {
       )
       await waitContainerFinished(baseUrl, container.id, token)
       creationId = container.id
+    } else if (reserva.formato === 'Reel') {
+      const container = await graphPost(
+        `${baseUrl}/${igUserId}/media`,
+        {
+          media_type: 'REELS',
+          video_url: uploaded[0].publicUrl,
+          caption: reserva.legenda,
+          share_to_feed: 'true',
+        },
+        token,
+        { stage: 'reel_container', safeToRetry: true, retries: 2, timeoutMs: 35000 }
+      )
+      await waitContainerFinished(baseUrl, container.id, token, 35, 3000)
+      creationId = container.id
     } else {
       const container = await graphPost(
         `${baseUrl}/${igUserId}/media`,
@@ -433,19 +481,58 @@ async function testarConexoes() {
     }
   }
 
-  const meta = { ok: false, id: igUserId || null, username: null, name: null, mensagem: '' }
+  const meta = {
+    ok: false,
+    id: igUserId || null,
+    username: null,
+    name: null,
+    followersCount: null,
+    mediaCount: null,
+    permissoes: [],
+    temPublish: false,
+    temInsights: false,
+    avisos: [],
+    mensagem: '',
+  }
   if (!igUserId || !metaToken) {
     meta.mensagem = 'META_IG_USER_ID ou META_ACCESS_TOKEN ausentes em fabrica-instagram/.env.local.'
   } else {
     try {
-      const info = await graphGet(`https://graph.facebook.com/${version}/${encodeURIComponent(igUserId)}?fields=id,username,name`, metaToken)
+      const info = await graphGet(
+        `https://graph.facebook.com/${version}/${encodeURIComponent(igUserId)}?fields=id,username,name,followers_count,media_count`,
+        metaToken
+      )
       meta.ok = true
       meta.id = info.id || igUserId
       meta.username = info.username || ''
       meta.name = info.name || ''
+      meta.followersCount = Number.isFinite(Number(info.followers_count)) ? Number(info.followers_count) : null
+      meta.mediaCount = Number.isFinite(Number(info.media_count)) ? Number(info.media_count) : null
+      try {
+        const permRes = await graphGet(`https://graph.facebook.com/${version}/me/permissions`, metaToken, {
+          stage: 'Meta permissions',
+          retries: 1,
+          timeoutMs: 12000,
+        })
+        const granted = (Array.isArray(permRes?.data) ? permRes.data : [])
+          .filter((p) => p && p.status === 'granted' && p.permission)
+          .map((p) => String(p.permission))
+        meta.permissoes = [...new Set(granted)].sort()
+        meta.temPublish = meta.permissoes.includes('instagram_content_publish')
+        meta.temInsights = meta.permissoes.includes('instagram_manage_insights')
+        if (meta.permissoes.length && !meta.temPublish) {
+          meta.avisos.push('Token sem permissão instagram_content_publish (necessária para publicar).')
+        }
+        if (!meta.temInsights) {
+          meta.avisos.push(
+            'Permissão instagram_manage_insights não ativada neste token (curtidas e comentários funcionam normalmente; alcance e salvamentos requerem essa permissão).'
+          )
+        }
+      } catch {}
       meta.mensagem = meta.username ? `Conectado à conta @${meta.username} (ID ${meta.id}).` : `Conectado ao ID ${meta.id}.`
     } catch (err) {
       meta.mensagem = err.message
+      meta.avisos.push(`Token ou conexão Meta falhou: ${err.message}`)
     }
   }
 

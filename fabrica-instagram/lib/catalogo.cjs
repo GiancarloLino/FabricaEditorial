@@ -1,5 +1,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
+const { obterResumoMetricas } = require('./metricas.cjs')
 
 const DEFAULT_SUPABASE_URL = 'https://igrkjxxtoltdsrlphiel.supabase.co'
 const DEFAULT_SUPABASE_ANON_KEY =
@@ -232,6 +233,8 @@ async function consultarCatalogo(rootDir, db, diaAlvo = null) {
     }
   })
 
+  const resumoMetricas = await obterResumoMetricas().catch(() => null)
+
   return {
     fonte: supa.fonte,
     supabaseOnline: supa.ok,
@@ -241,6 +244,19 @@ async function consultarCatalogo(rootDir, db, diaAlvo = null) {
     cenariosDisponiveis: acervo.cenarios,
     gradeHoje: gradeSemanalParaData(diaAlvo),
     gradeSemanal: WEEKLY_MATRIX,
+    desempenhoRecente:
+      resumoMetricas && resumoMetricas.totalPosts > 0
+        ? {
+            totalPosts: resumoMetricas.totalPosts,
+            mediaLikes: resumoMetricas.mediaLikes,
+            mediaComentarios: resumoMetricas.mediaComentarios,
+            mediaAlcance: resumoMetricas.mediaAlcance,
+            insightsDisponivel: resumoMetricas.insightsDisponivel,
+            porFormato: resumoMetricas.porFormato,
+            melhoresVinhos: resumoMetricas.melhoresVinhos,
+            topPosts: resumoMetricas.topPosts,
+          }
+        : null,
     vinhos,
   }
 }

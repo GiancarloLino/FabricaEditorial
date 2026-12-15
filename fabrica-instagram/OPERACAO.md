@@ -3,8 +3,11 @@
 Operação editorial automatizada rodando localmente no **Antigravity** (Node 24 + SQLite + Supabase + Instagram Graph API), com fuso oficial **`America/Campo_Grande`**.
 
 - **Fase 1 (ativa):** Produção e publicação automática de **Feed (`4:5`)**, **Carrossel (`4:5`)** e **Story (`9:16`)**.
-- **Fase 2 (standby):** Produção de **Reels (`12–20s`)** pela estação `03-video` quando liberada pelo proprietário.
+- **Fase 2 (standby configurável):** Produção e publicação de **Reels MP4 (`12–20s`, `1080×1920`)** pela estação `03-video` (`config_fabrica.video_fase2 = 'true'`, com FFmpeg local e suporte na Edge Function/Meta Graph API).
 - **Modos de operação (`config_fabrica`):** `homologacao` (exige aprovação explícita no painel/chat antes de publicar) e `autopilot` (publicação autônoma após aprovação do portão `04-revisao-qa`, respeitando `pausada = false`).
+- **Produção em Lote Semanal:** fila persistida no SQLite (`fila_producao_semanal`) acionada pelo painel (**Produzir 3 dias** / **Produzir 7 dias**) que dispara os próximos dias faltantes em sequência segura, um por vez.
+- **Métricas Reais & Retroalimentação:** a Edge Function `fabrica-coletar-metricas` coleta desempenho real do `@vinhedovirtual` às `09:00` e `19:00` CG (`public.fabrica_metricas_publicacoes`), exibindo o painel **Desempenho @vinhedovirtual** e injetando `desempenhoRecente` no `node painel.cjs catalogo` para a `01-pauta`.
+- **Diagnóstico & Alertas de Nuvem:** `node painel.cjs testar-meta` e o painel verificam permissões do token Meta (`instagram_content_publish`, `instagram_manage_insights`), seguidores e `public.fabrica_alertas` (com webhook opcional via `FABRICA_ALERT_WEBHOOK_URL`).
 
 ---
 
@@ -43,9 +46,9 @@ Cada estação possui `PROMPT.md`, `SKILL.md` e `APRENDIZADOS.md` em `fabrica-in
 
 1. **`01-pauta` — Pauta & Estratégia:** Consulta `node painel.cjs catalogo` (tabela `vinhos` do Supabase + `acervo/garrafas/`), revisa os últimos 7 dias em `HISTORICO_EDITORIAL_VINHEDO_VIRTUAL.md` / `historico_editorial`, aplica a grade semanal e valida ficha técnica oficial. Quando selecionar um vinho específico e `temFotoLocal` for `false`, busca imagem oficial via `search_web` (`site:vivino.com`, site da vinícola ou importadoras confiáveis como `site:mistral.com.br`, `site:evino.com.br`, `site:grandcru.com.br`), baixa com `node painel.cjs salvar-referencia <slug> "<https-url>" --nome="<Nome>" --fonte="<url>"` e confere a imagem baixada com `read_file` antes de entregar o briefing.
 2. **`02-fotografia-carrossel` — Fotografia & Carrossel:** Parte dos cenários em `acervo/cenarios/` e referências em `acervo/garrafas/<slug>/referencia.*`. **Nunca** gera garrafa de marca apenas por texto: passa o arquivo real `referencia.*` ao `image-generator` (ou monta cena limpa de taça/mesa sem garrafa inventada, ou pergunta via `node painel.cjs perguntar`). Renderiza os JPEGs finais via `node painel.cjs compor <manifest.json>` (`lib/compositor.cjs`) com a paleta oficial (`#481724`, `#f6f3ec`, `#b98b42`).
-3. **`03-video` — Vídeo (`standby` · Fase 2):** Mantida em `standby` durante a Fase 1; será ativada na Fase 2 para Reels verticais `1080x1920` de `12–20s`.
+3. **`03-video` — Vídeo (`standby` ou Fase 2 via `video_fase2`):** Mantida em `standby` na Fase 1. Quando ativada (`video_fase2 = 'true'`), checa `node painel.cjs video-status`, gera Reels MP4 verticais `1080×1920` de `12–20s` (`B-reel.mp4`) via `node painel.cjs compor-reel <manifesto.json>` e segue regra *silent-first*.
 4. **`04-revisao-qa` — Revisão & QA Autônomo:** Portão obrigatório de qualidade. Abre visualmente **todos** os JPEGs/slides gerados e, sempre que houver garrafa de marca, faz **comparação lado a lado** (`read_file` em `acervo/garrafas/<slug>/referencia.*` e na arte gerada), reprovando imediatamente qualquer divergência em formato da garrafa, cápsula, brasão ou tipografia do rótulo. Valida ortografia pt-BR, contraste, áreas seguras, precisão da legenda, `18+` e zero invenção. Registra o parecer via `node painel.cjs qa`. Em caso de reprovação, devolve à estação responsável (máximo 2 rodadas; se persistir, abre pergunta via `node painel.cjs perguntar 04-revisao-qa "..."` e nunca libera peça defeituosa).
-5. **`05-publicacao` — Publicação & Conferência:** Executa publicação em segundo plano via `node painel.cjs publicar` (`lib/publicador.cjs` → Supabase Storage temporário + Instagram Graph API oficial), respeitando `homologacao` vs `autopilot` e janela de Campo Grande, grava `media_id` e `permalink` reais, limpa o Storage temporário e atualiza `historico_editorial`.
+5. **`05-publicacao` — Publicação & Conferência:** Executa publicação automática via nuvem **Supabase** (`public.fabrica_publicacoes_agendadas` + `pg_cron` a cada 2 minutos + Edge Function `fabrica-publicar-agendados`) para que toda peça aprovada suba no Instagram mesmo com o notebook desligado, além da via local via `node painel.cjs publicar` (`lib/publicador.cjs`). Possui timeout e retries seguros para falhas transitórias de rede antes de `media_publish`, bloqueio anti-duplicação durante `media_publish`, recuperação manual no painel para peças em `Conferir na Meta` (`Tentar publicar agora` / `Descartar`), limpeza automática de Storage e limpeza diária de logs de `pg_cron`/`pg_net` (> 7 dias).
 
 ---
 
@@ -76,8 +79,8 @@ Cada dia contém `lote.json`, legendas `LETRA-legenda.txt` e os arquivos de míd
 Regras do lote:
 - Prepare os arquivos em pasta temporária e mova para `lotes/AAAA-MM-DD/` somente após a composição e validação.
 - Ao descartar uma peça, mantenha seu registro no painel e use outra letra disponível (`D`, `E`...) para nova proposta.
-- Qualquer alteração em mídia ou legenda gera nova `versao` (hash SHA-256) e exige novo QA (`04-revisao-qa`) e, em modo `homologacao`, nova aprovação.
-- Nunca substitua uma peça já reservada, agendada ou publicada sem reconciliar o estado na Meta.
+- Qualquer alteração em mídia gera nova `versao` (hash SHA-256) e exige novo QA (`04-revisao-qa`). Para ajustes rápidos de **legenda** ou **horário**, o botão **Editar / Editar horário** direto no card (`POST /api/pecas/editar`) preserva o QA visual já aprovado, recalcula a versão e atualiza o agendamento na nuvem Supabase sem reenviar imagens.
+- Nunca substitua uma peça já reservada, agendada em execução (`publicando`) ou publicada sem reconciliar o estado na Meta.
 
 ---
 
@@ -101,8 +104,10 @@ node painel.cjs limpar-chats [--manter=CONVERSA_ID]
 # Salvar referência oficial de garrafa (Zero Garrafa Inventada)
 node painel.cjs salvar-referencia <slug> "<https-url>" --nome="<Nome>" --fonte="<url>"
 
-# Composição de imagens (Feed, Carrossel e Story) via lib/compositor.cjs
+# Composição de imagens (Feed, Carrossel e Story) via lib/compositor.cjs e Reels (Fase 2) via lib/video.cjs
 node painel.cjs compor <manifest.json>
+node painel.cjs video-status
+node painel.cjs compor-reel <manifest.json>
 
 # Portão de QA autônomo
 node painel.cjs qa DIA ID VERSAO aprovado|reprovado "<resumo>"
