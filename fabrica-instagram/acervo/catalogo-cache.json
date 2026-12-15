@@ -1,5 +1,5 @@
 {
-  "atualizadoEm": "2026-12-12T18:07:33.919Z",
+  "atualizadoEm": "2026-12-15T13:37:58.107Z",
   "vinhos": [
     {
       "id": "e990987e-3c0b-49e0-8b94-80c2d14fcf73",
@@ -121,7 +121,7 @@
     {
       "id": "567060e4-c181-46ed-83c6-fd7ab204cfad",
       "nome": "CORDERO MALBEC",
-      "estoque": 29,
+      "estoque": 28,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,
@@ -193,7 +193,7 @@
     {
       "id": "fd5ff590-0634-49e5-b005-85a507b2a6a5",
       "nome": "DV CATENA PINOT NOIR",
-      "estoque": 4,
+      "estoque": 1,
       "ativo": true,
       "tipo_vinho": null,
       "uva": null,

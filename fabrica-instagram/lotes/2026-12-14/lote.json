@@ -1,0 +1,29 @@
+{
+  "conta": "@vinhedovirtual",
+  "pecas": {
+    "A": {
+      "formato": "Carrossel",
+      "hora": "18:30",
+      "titulo": "4 erros que estragam seu vinho",
+      "vinho": "SAPO DE OTRO POZO",
+      "objetivo": "Parar o scroll, gerar salvamentos e envios no Direct (sem preço)",
+      "cenario": "Mesa de madeira escura com luz natural, mão segurando taça, Sapo de Otro Pozo, carne fatiada, queijo, pão rústico e pizza artesanal",
+      "slides": [
+        "A-slide-01.jpg",
+        "A-slide-02.jpg",
+        "A-slide-03.jpg",
+        "A-slide-04.jpg",
+        "A-slide-05.jpg"
+      ]
+    },
+    "B": {
+      "formato": "Story",
+      "hora": "12:00",
+      "titulo": "Onde você guarda seu vinho em casa?",
+      "vinho": "Conservação de vinho em casa (sem garrafa específica)",
+      "objetivo": "Teaser de provocação e conversa no Direct antes do Carrossel das 18:30 (sem preço)",
+      "cenario": "Balcão de madeira em luz natural com taça de tinto, azeitonas e pão artesanal",
+      "arquivo": "B-story.jpg"
+    }
+  }
+}

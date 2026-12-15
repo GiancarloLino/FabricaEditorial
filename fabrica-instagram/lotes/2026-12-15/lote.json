@@ -1,0 +1,23 @@
+{
+  "conta": "@vinhedovirtual",
+  "pecas": {
+    "A": {
+      "formato": "Feed",
+      "hora": "18:30",
+      "titulo": "Curte branco gelado? Prova esse Rosé.",
+      "vinho": "LA LINDA ROSÉ",
+      "objetivo": "Curiosidade + desejo pelo rótulo (curadoria de amigo, sem preço)",
+      "cenario": "Varanda de fim de tarde em luz natural com garrafa gelada de La Linda Rosé, mão segurando taça de rosé e tábua com queijo brie, azeitonas e bruschettas",
+      "arquivo": "A-feed.jpg"
+    },
+    "B": {
+      "formato": "Story",
+      "hora": "12:30",
+      "titulo": "La Linda Rosé · 10% OFF no Story",
+      "vinho": "LA LINDA ROSÉ",
+      "objetivo": "Conversão com 10% OFF ao curtir ou responder este Story",
+      "cenario": "Mesa de madeira clara ao sol do meio-dia com garrafa gelada de La Linda Rosé, taça servida e prato de queijos, azeitonas e uvas",
+      "arquivo": "B-story.jpg"
+    }
+  }
+}

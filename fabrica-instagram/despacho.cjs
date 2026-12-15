@@ -7,6 +7,12 @@ const { promisify } = require('node:util')
 const { localDateTime, CLOCK_PATTERN } = require('./lib/lotes.cjs')
 const { publicarNoInstagram } = require('./lib/publicador.cjs')
 const { getConfig, setConfig } = require('./lib/db.cjs')
+const {
+  agendarNaNuvem,
+  buscarStatusNuvem,
+  cloudSchedulingEnabled,
+  registrarAgendamentoNuvemLocal,
+} = require('./lib/nuvem.cjs')
 
 const executar = promisify(execFile)
 const DEFAULT_AGENTAPI = path.join(os.homedir(), '.gemini', 'antigravity', 'bin', 'agentapi.bat')
@@ -132,6 +138,116 @@ function getNextScheduledSummary(items, clock = localDateTime()) {
   }
 }
 
+async function syncCloudQueue({
+  allItems,
+  cfg,
+  clock,
+  changeStateFn,
+  updateStation,
+  onEvent,
+  syncAgendarNuvem,
+  syncBuscarNuvem,
+  markCloudLocal,
+}) {
+  const pendingLocal = allItems.filter((item) => item.estado !== 'publicado' && item.estado !== 'descartado')
+  if (pendingLocal.length === 0) return
+
+  const cloudRows = await syncBuscarNuvem(pendingLocal.map((i) => ({ dia: i.dia, peca_id: i.id })))
+  const latestByPiece = new Map()
+  for (const row of Array.isArray(cloudRows) ? cloudRows : []) {
+    if (!row || !row.dia || !row.peca_id) continue
+    const key = `${row.dia}:${row.peca_id}`
+    if (!latestByPiece.has(key)) latestByPiece.set(key, row)
+  }
+
+  for (const item of pendingLocal) {
+    try {
+      const row = latestByPiece.get(`${item.dia}:${item.id}`)
+      const sameVersionRow = row && row.versao === item.versao ? row : null
+
+      if (sameVersionRow && sameVersionRow.estado === 'publicado') {
+        const receipt = sameVersionRow.permalink || sameVersionRow.publicacao_id || 'publicado-nuvem'
+        if (item.estado === 'pendente') {
+          changeStateFn('aprovado', item.dia, item.id, item.versao, 'nuvem-reconciliacao')
+        }
+        if (item.estado === 'pendente' || item.estado === 'aprovado' || item.estado === 'ajuste') {
+          changeStateFn('reservar', item.dia, item.id, item.versao, 'agora')
+        }
+        changeStateFn('confirmar', item.dia, item.id, item.versao, receipt)
+        updateStation('05-publicacao', {
+          status: 'ocioso',
+          tarefa: `Publicado na nuvem: ${receipt}`,
+          diaAtual: item.dia,
+          pecaAtual: item.id,
+          progresso: 100,
+        })
+        onEvent({ tipo: 'lote', acao: 'publicado', dia: item.dia, id: item.id })
+        continue
+      }
+
+      if (sameVersionRow && sameVersionRow.estado === 'agendada' && item.estado === 'aprovado') {
+        if (!String(item.registroAgendamento || '').startsWith('Nuvem Supabase')) {
+          markCloudLocal(item, `Nuvem Supabase · ${item.hora || '--:--'} CG`, item.hora || sameVersionRow.agendado_para)
+          onEvent({ tipo: 'lote', acao: 'agendado_nuvem', dia: item.dia, id: item.id })
+        }
+        continue
+      }
+
+      if (sameVersionRow && sameVersionRow.estado === 'erro' && item.estado === 'aprovado') {
+        markCloudLocal(item, null)
+        changeStateFn('reservar', item.dia, item.id, item.versao, 'agora')
+        changeStateFn(
+          'incerto',
+          item.dia,
+          item.id,
+          item.versao,
+          `Falha na publicação em nuvem: ${sameVersionRow.ultimo_erro || 'erro desconhecido'}`.slice(0, 1900)
+        )
+        updateStation('05-publicacao', {
+          status: 'erro',
+          tarefa: `Falha no agendamento em nuvem (${item.dia} ${item.id}): ${sameVersionRow.ultimo_erro || 'erro desconhecido'}`.slice(0, 260),
+          diaAtual: item.dia,
+          pecaAtual: item.id,
+          progresso: 100,
+        })
+        onEvent({ tipo: 'lote', acao: 'erro-publicacao', dia: item.dia, id: item.id })
+        continue
+      }
+
+      if (!isFutureScheduled(item, clock) || String(item.registroAgendamento || '').startsWith('Nuvem Supabase')) {
+        continue
+      }
+
+      const canAutoSchedule =
+        item.estado === 'aprovado' ||
+        (cfg.modo_operacao === 'autopilot' && cfg.pausada !== 'true' && item.estado === 'pendente' && item.qaStatus === 'aprovado')
+
+      if (!canAutoSchedule) continue
+      if (sameVersionRow && ['agendada', 'publicando', 'publicado', 'erro'].includes(sameVersionRow.estado)) {
+        continue
+      }
+
+      if (item.estado === 'pendente') {
+        changeStateFn('aprovado', item.dia, item.id, item.versao, 'autopilot-nuvem')
+      }
+      const res = await syncAgendarNuvem(item.dia, item.id, item)
+      if (res && res.registro) {
+        markCloudLocal(item, res.registro, res.agendadoPara || item.hora)
+      }
+      updateStation('05-publicacao', {
+        status: 'ocioso',
+        tarefa: `Agendado na nuvem (${item.dia} ${item.hora})`,
+        diaAtual: item.dia,
+        pecaAtual: item.id,
+        progresso: 100,
+      })
+      onEvent({ tipo: 'lote', acao: 'agendado_nuvem', dia: item.dia, id: item.id })
+    } catch (err) {
+      console.error('Falha ao sincronizar peça na nuvem:', item.dia, item.id, err.message)
+    }
+  }
+}
+
 function acompanhar(db, getItem, opts = {}) {
   const rootDir = opts.rootDir || path.resolve(__dirname)
   const onEvent = opts.onEvent || (() => {})
@@ -145,14 +261,20 @@ function acompanhar(db, getItem, opts = {}) {
   const updateStation = opts.updateStation || (() => {})
   const listAllItems = opts.listItems || null
   const changeStateFn = opts.changeState || null
+  const isCloudEnabled = opts.cloudEnabled || cloudSchedulingEnabled
+  const syncAgendarNuvem =
+    opts.agendarNaNuvem ||
+    ((dia, id, item) => agendarNaNuvem(db, opts.lotsDir || path.join(rootDir, 'lotes'), dia, id, { item }))
+  const syncBuscarNuvem = opts.buscarStatusNuvem || ((filtros) => buscarStatusNuvem(filtros))
+  const markCloudLocal =
+    opts.registrarAgendamentoNuvemLocal ||
+    ((item, registro, agendadoPara) => registrarAgendamentoNuvemLocal(db, item, registro, agendadoPara))
   const intervalMs = Number(opts.intervalMs) || 15000
 
-  let ocupado = false
+  let activeRun = null
   const tentativasErro = new Map()
 
-  async function verificar() {
-    if (ocupado) return
-    ocupado = true
+  async function runVerificar() {
     try {
       const cfgRows = db.prepare('SELECT chave, valor FROM config_fabrica').all()
       const cfg = Object.fromEntries(cfgRows.map((r) => [r.chave, r.valor]))
@@ -196,7 +318,26 @@ function acompanhar(db, getItem, opts = {}) {
       // 2. Publicação direta por horário (sem gastar tokens esperando!)
       if (!changeStateFn || !listAllItems) return
       const allItems = listAllItems()
-      const publishCandidates = allItems.filter((item) => {
+      if (isCloudEnabled()) {
+        try {
+          await syncCloudQueue({
+            allItems,
+            cfg,
+            clock,
+            changeStateFn,
+            updateStation,
+            onEvent,
+            syncAgendarNuvem,
+            syncBuscarNuvem,
+            markCloudLocal,
+          })
+        } catch (err) {
+          console.error('Falha ao sincronizar nuvem Supabase:', err.message)
+        }
+      }
+      const currentItems = listAllItems()
+      const publishCandidates = currentItems.filter((item) => {
+        if (String(item.registroAgendamento || '').startsWith('Nuvem Supabase')) return false
         if (!isDueNow(item, clock)) return false
         if (item.estado === 'aprovado') return true
         if (cfg.modo_operacao === 'autopilot' && item.estado === 'pendente' && item.qaStatus === 'aprovado') return true
@@ -204,7 +345,7 @@ function acompanhar(db, getItem, opts = {}) {
       })
 
       for (const item of publishCandidates) {
-        if ((tentativasErro.get(item.versao) || 0) >= 2) continue
+        if ((tentativasErro.get(item.versao) || 0) >= 3) continue
         const avisoRow = db.prepare('SELECT entregue, tentar FROM avisos_aprovacao WHERE versao=?').get(item.versao)
         if (avisoRow?.entregue === 1) continue
 
@@ -247,25 +388,57 @@ function acompanhar(db, getItem, opts = {}) {
         } catch (err) {
           const fails = (tentativasErro.get(item.versao) || 0) + 1
           tentativasErro.set(item.versao, fails)
-          try {
-            changeStateFn('incerto', item.dia, item.id, item.versao, `Falha na publicação automática (${item.hora}): ${err.message}`.slice(0, 1900))
-          } catch {}
-          updateStation('05-publicacao', {
-            status: 'erro',
-            tarefa: `Erro ao publicar ${item.id}: ${err.message}`.slice(0, 260),
-            diaAtual: item.dia,
-            pecaAtual: item.id,
-            progresso: 0,
-            logNivel: 'erro',
-          })
-          onEvent({ tipo: 'lote', acao: 'erro-publicacao', dia: item.dia, id: item.id, erro: err.message })
+          const safeRetry = err?.safeToRetry === true
+          if (safeRetry && fails < 3) {
+            const retryDelay = Number.isFinite(Number(opts.retryBackoffSec)) ? Number(opts.retryBackoffSec) : fails === 1 ? 30 : 90
+            try {
+              changeStateFn(
+                'reabrir',
+                item.dia,
+                item.id,
+                item.versao,
+                `Falha de rede antes da Meta (tentativa ${fails}/3): ${err.message}`.slice(0, 1900)
+              )
+            } catch {}
+            try {
+              db.prepare('UPDATE avisos_aprovacao SET entregue=0, tentar=unixepoch()+? WHERE versao=?').run(retryDelay, item.versao)
+            } catch {}
+            updateStation('05-publicacao', {
+              status: 'erro',
+              tarefa: `Tentativa ${fails}/3 falhou antes da Meta; nova tentativa automática em ${retryDelay}s: ${err.message}`.slice(0, 260),
+              diaAtual: item.dia,
+              pecaAtual: item.id,
+              progresso: 25,
+              logNivel: 'erro',
+            })
+            onEvent({ tipo: 'lote', acao: 'retentativa-publicacao', dia: item.dia, id: item.id, erro: err.message })
+          } else {
+            try {
+              changeStateFn('incerto', item.dia, item.id, item.versao, `Falha na publicação automática (${item.hora}): ${err.message}`.slice(0, 1900))
+            } catch {}
+            updateStation('05-publicacao', {
+              status: 'erro',
+              tarefa: `Erro ao publicar ${item.id}: ${err.message}`.slice(0, 260),
+              diaAtual: item.dia,
+              pecaAtual: item.id,
+              progresso: 0,
+              logNivel: 'erro',
+            })
+            onEvent({ tipo: 'lote', acao: 'erro-publicacao', dia: item.dia, id: item.id, erro: err.message })
+          }
         }
       }
     } catch (err) {
       console.error('Falha no agendador/despacho:', err.message)
-    } finally {
-      ocupado = false
     }
+  }
+
+  function verificar() {
+    if (activeRun) return activeRun
+    activeRun = runVerificar().finally(() => {
+      activeRun = null
+    })
+    return activeRun
   }
 
   verificar()

@@ -37,10 +37,71 @@ function getIntegrationHealth() {
   }
 }
 
+function makeStageError(message, { stage = 'publicacao', safeToRetry = false, cause = null } = {}) {
+  const err = new Error(message)
+  err.stage = stage
+  err.safeToRetry = Boolean(safeToRetry)
+  if (cause) err.cause = cause
+  return err
+}
+
+function isTransientHttpStatus(status) {
+  return status === 408 || status === 429 || status >= 500
+}
+
+function describeFetchError(err, stage) {
+  const code = err?.cause?.code || (err?.name === 'TimeoutError' ? 'TIMEOUT' : '')
+  const causeMsg = !code && err?.cause?.message ? err.cause.message : ''
+  const detail = [code, causeMsg].filter(Boolean).join(': ')
+  return `${stage}: ${err?.message || 'erro de rede'}${detail ? ` (${detail})` : ''}`
+}
+
+async function fetchWithRetry(url, init = {}, opts = {}) {
+  const {
+    stage = 'requisição HTTP',
+    safeToRetry = true,
+    retries = 2,
+    timeoutMs = 20000,
+    backoffMs = [2000, 5000],
+    fetchImpl = fetch,
+  } = opts
+
+  const maxRetries = safeToRetry ? Math.max(0, Number(retries) || 0) : 0
+  const sleepAttempt = async (attempt) => {
+    const waitMs = Array.isArray(backoffMs) && attempt < backoffMs.length ? Number(backoffMs[attempt]) : 5000
+    if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs))
+  }
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetchImpl(url, {
+        ...init,
+        signal: init.signal || AbortSignal.timeout(timeoutMs),
+      })
+      if (safeToRetry && isTransientHttpStatus(res.status) && attempt < maxRetries) {
+        await res.text().catch(() => '')
+        await sleepAttempt(attempt)
+        continue
+      }
+      return res
+    } catch (err) {
+      if (safeToRetry && attempt < maxRetries) {
+        await sleepAttempt(attempt)
+        continue
+      }
+      throw makeStageError(describeFetchError(err, stage), {
+        stage,
+        safeToRetry,
+        cause: err,
+      })
+    }
+  }
+}
+
 async function uploadToSupabaseStorage(files, prefix) {
-  const url = (process.env.VINHEDO_SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '')
-  const serviceKey = process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY
-  const bucket = process.env.VINHEDO_SUPABASE_STORAGE_BUCKET || 'instagram-fabrica'
+  const url = (process.env.VINHEDO_SUPABASE_URL || DEFAULT_SUPABASE_URL).trim().replace(/\/+$/, '')
+  const serviceKey = (process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY || '').trim()
+  const bucket = (process.env.VINHEDO_SUPABASE_STORAGE_BUCKET || 'instagram-fabrica').trim()
   if (!serviceKey) {
     throw new Error('VINHEDO_SUPABASE_SERVICE_ROLE_KEY não configurada para upload no Supabase Storage.')
   }
@@ -51,19 +112,26 @@ async function uploadToSupabaseStorage(files, prefix) {
     const mime = ext === '.mp4' ? 'video/mp4' : ext === '.png' ? 'image/png' : 'image/jpeg'
     const objectName = `${prefix}/${path.basename(filePath)}`
     const body = fs.readFileSync(filePath)
-    const res = await fetch(`${url}/storage/v1/object/${bucket}/${objectName}`, {
-      method: 'POST',
-      headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
-        'Content-Type': mime,
-        'x-upsert': 'true',
+    const res = await fetchWithRetry(
+      `${url}/storage/v1/object/${bucket}/${objectName}`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Content-Type': mime,
+          'x-upsert': 'true',
+        },
+        body,
       },
-      body,
-    })
+      { stage: `upload Storage (${path.basename(filePath)})`, safeToRetry: true, retries: 2, timeoutMs: 25000 }
+    )
     if (!res.ok) {
       const msg = await res.text()
-      throw new Error(`Falha ao subir ${path.basename(filePath)} no Storage (${res.status}): ${msg}`)
+      throw makeStageError(`Falha ao subir ${path.basename(filePath)} no Storage (${res.status}): ${msg}`, {
+        stage: 'upload',
+        safeToRetry: isTransientHttpStatus(res.status),
+      })
     }
     uploaded.push({
       objectName,
@@ -74,9 +142,9 @@ async function uploadToSupabaseStorage(files, prefix) {
 }
 
 async function cleanupSupabaseStorage(objectNames) {
-  const url = (process.env.VINHEDO_SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '')
-  const serviceKey = process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY
-  const bucket = process.env.VINHEDO_SUPABASE_STORAGE_BUCKET || 'instagram-fabrica'
+  const url = (process.env.VINHEDO_SUPABASE_URL || DEFAULT_SUPABASE_URL).trim().replace(/\/+$/, '')
+  const serviceKey = (process.env.VINHEDO_SUPABASE_SERVICE_ROLE_KEY || '').trim()
+  const bucket = (process.env.VINHEDO_SUPABASE_STORAGE_BUCKET || 'instagram-fabrica').trim()
   if (!serviceKey || !objectNames?.length) return
   try {
     await fetch(`${url}/storage/v1/object/${bucket}`, {
@@ -87,41 +155,76 @@ async function cleanupSupabaseStorage(objectNames) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ prefixes: objectNames }),
+      signal: AbortSignal.timeout(15000),
     })
   } catch {}
 }
 
-async function graphPost(endpoint, params, token) {
+async function graphPost(endpoint, params, token, opts = {}) {
+  const { stage = 'Meta Graph POST', safeToRetry = true, retries = 2, timeoutMs = 25000 } = opts
   const body = new URLSearchParams(params)
   body.set('access_token', token)
-  const res = await fetch(endpoint, { method: 'POST', body })
+  const res = await fetchWithRetry(endpoint, { method: 'POST', body }, { stage, safeToRetry, retries, timeoutMs })
   const data = await res.json().catch(() => ({}))
   if (!res.ok || data.error) {
-    throw new Error(`Meta Graph API erro (${res.status}): ${data.error?.message || JSON.stringify(data)}`)
+    throw makeStageError(`Meta Graph API erro em ${stage} (${res.status}): ${data.error?.message || JSON.stringify(data)}`, {
+      stage,
+      safeToRetry: safeToRetry && (isTransientHttpStatus(res.status) || Boolean(data.error?.is_transient)),
+    })
   }
   return data
 }
 
-async function graphGet(endpoint, token) {
+async function graphGet(endpoint, token, opts = {}) {
+  const { stage = 'Meta Graph GET', safeToRetry = true, retries = 2, timeoutMs = 15000 } = opts
   const sep = endpoint.includes('?') ? '&' : '?'
-  const res = await fetch(`${endpoint}${sep}access_token=${encodeURIComponent(token)}`)
+  const res = await fetchWithRetry(
+    `${endpoint}${sep}access_token=${encodeURIComponent(token)}`,
+    { method: 'GET' },
+    { stage, safeToRetry, retries, timeoutMs }
+  )
   const data = await res.json().catch(() => ({}))
   if (!res.ok || data.error) {
-    throw new Error(`Meta Graph API GET erro (${res.status}): ${data.error?.message || JSON.stringify(data)}`)
+    throw makeStageError(`Meta Graph API GET erro em ${stage} (${res.status}): ${data.error?.message || JSON.stringify(data)}`, {
+      stage,
+      safeToRetry: safeToRetry && (isTransientHttpStatus(res.status) || Boolean(data.error?.is_transient)),
+    })
   }
   return data
 }
 
-async function waitContainerFinished(baseUrl, containerId, token, maxAttempts = 12) {
+async function waitContainerFinished(baseUrl, containerId, token, maxAttempts = 15) {
+  let transientErrors = 0
   for (let i = 0; i < maxAttempts; i++) {
-    const info = await graphGet(`${baseUrl}/${containerId}?fields=status_code,status`, token)
-    if (info.status_code === 'FINISHED') return info
+    let info
+    try {
+      info = await graphGet(`${baseUrl}/${containerId}?fields=status_code,status`, token, {
+        stage: `status container ${containerId}`,
+        safeToRetry: true,
+        retries: 1,
+        timeoutMs: 15000,
+      })
+    } catch (err) {
+      if (err?.safeToRetry && transientErrors < 3) {
+        transientErrors += 1
+        await new Promise((r) => setTimeout(r, 2000))
+        continue
+      }
+      throw err
+    }
+    if (info.status_code === 'FINISHED' || info.status_code === 'PUBLISHED') return info
     if (info.status_code === 'ERROR' || info.status_code === 'EXPIRED') {
-      throw new Error(`Container ${containerId} falhou na Meta: ${info.status_code} ${info.status || ''}`)
+      throw makeStageError(`Container ${containerId} falhou na Meta: ${info.status_code} ${info.status || ''}`, {
+        stage: 'container_status',
+        safeToRetry: false,
+      })
     }
     await new Promise((r) => setTimeout(r, 2000))
   }
-  throw new Error(`Timeout aguardando processamento do container ${containerId} na Meta.`)
+  throw makeStageError(`Timeout aguardando processamento do container ${containerId} na Meta.`, {
+    stage: 'container_status',
+    safeToRetry: true,
+  })
 }
 
 function validateReservationFiles(reserva) {
@@ -233,14 +336,20 @@ async function publicarNoInstagram(reserva, { dryRun = false } = {}) {
     if (reserva.formato === 'Carrossel') {
       const childIds = []
       for (const up of uploaded) {
-        const child = await graphPost(`${baseUrl}/${igUserId}/media`, { image_url: up.publicUrl, is_carousel_item: 'true' }, token)
+        const child = await graphPost(`${baseUrl}/${igUserId}/media`, { image_url: up.publicUrl, is_carousel_item: 'true' }, token, {
+          stage: 'carrossel_item',
+          safeToRetry: true,
+          retries: 2,
+          timeoutMs: 25000,
+        })
         await waitContainerFinished(baseUrl, child.id, token)
         childIds.push(child.id)
       }
       const parent = await graphPost(
         `${baseUrl}/${igUserId}/media`,
         { media_type: 'CAROUSEL', children: childIds.join(','), caption: reserva.legenda },
-        token
+        token,
+        { stage: 'carrossel_parent', safeToRetry: true, retries: 2, timeoutMs: 25000 }
       )
       await waitContainerFinished(baseUrl, parent.id, token)
       creationId = parent.id
@@ -248,7 +357,8 @@ async function publicarNoInstagram(reserva, { dryRun = false } = {}) {
       const container = await graphPost(
         `${baseUrl}/${igUserId}/media`,
         { media_type: 'STORIES', image_url: uploaded[0].publicUrl },
-        token
+        token,
+        { stage: 'story_container', safeToRetry: true, retries: 2, timeoutMs: 25000 }
       )
       await waitContainerFinished(baseUrl, container.id, token)
       creationId = container.id
@@ -256,14 +366,25 @@ async function publicarNoInstagram(reserva, { dryRun = false } = {}) {
       const container = await graphPost(
         `${baseUrl}/${igUserId}/media`,
         { image_url: uploaded[0].publicUrl, caption: reserva.legenda },
-        token
+        token,
+        { stage: 'feed_container', safeToRetry: true, retries: 2, timeoutMs: 25000 }
       )
       await waitContainerFinished(baseUrl, container.id, token)
       creationId = container.id
     }
 
-    const published = await graphPost(`${baseUrl}/${igUserId}/media_publish`, { creation_id: creationId }, token)
-    const mediaInfo = await graphGet(`${baseUrl}/${published.id}?fields=id,permalink`, token).catch(() => ({ id: published.id }))
+    const published = await graphPost(`${baseUrl}/${igUserId}/media_publish`, { creation_id: creationId }, token, {
+      stage: 'media_publish',
+      safeToRetry: false,
+      retries: 0,
+      timeoutMs: 30000,
+    })
+    const mediaInfo = await graphGet(`${baseUrl}/${published.id}?fields=id,permalink`, token, {
+      stage: 'permalink_get',
+      safeToRetry: true,
+      retries: 1,
+      timeoutMs: 12000,
+    }).catch(() => ({ id: published.id }))
 
     return {
       dryRun: false,
@@ -338,8 +459,12 @@ async function testarConexoes() {
 }
 
 module.exports = {
+  cleanupSupabaseStorage,
+  fetchWithRetry,
   getIntegrationHealth,
+  makeStageError,
   publicarNoInstagram,
   testarConexoes,
+  uploadToSupabaseStorage,
   validateReservationFiles,
 }

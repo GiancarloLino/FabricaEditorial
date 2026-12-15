@@ -50,6 +50,13 @@ const { consultarCatalogo, gradeSemanalParaData } = require('./lib/catalogo.cjs'
 const { renderBatch } = require('./lib/compositor.cjs')
 const { getIntegrationHealth, publicarNoInstagram, testarConexoes } = require('./lib/publicador.cjs')
 const {
+  agendarNaNuvem,
+  buscarStatusNuvem,
+  cancelarNaNuvem,
+  cloudSchedulingEnabled,
+  registrarAgendamentoNuvemLocal,
+} = require('./lib/nuvem.cjs')
+const {
   baixarReferenciaUrl,
   findReferenceImage,
   listarGarrafasComPreview,
@@ -429,9 +436,32 @@ function createAppServer(port, opts = {}) {
             throw new Error('Content-Type inválido.')
           }
           insist(payload.token === csrfToken && DECISIONS.has(payload.estado), 'Formulário inválido.')
+          const itemBefore = getItem(db, lotsDir, payload.dia, payload.id)
+          insist(itemBefore && itemBefore.versao === payload.versao, 'Peça ou versão inválida para decidir.')
+          let nuvem = null
+          if (cloudSchedulingEnabled()) {
+            if (payload.estado === 'ajuste' || payload.estado === 'descartado') {
+              await cancelarNaNuvem(payload.dia, payload.id, `Decisão alterada para ${payload.estado}`)
+            } else if (payload.estado === 'aprovado' && !expired(itemBefore)) {
+              insist(['pendente', 'ajuste', 'aprovado'].includes(itemBefore.estado), 'Estado atual da peça não permite aprovação.')
+              nuvem = await agendarNaNuvem(db, lotsDir, payload.dia, payload.id, { item: itemBefore })
+            }
+          }
           const result = changeState(db, lotsDir, enviosDir, payload.estado, payload.dia, payload.id, payload.versao, payload.nota || '')
+          if (nuvem) {
+            registrarAgendamentoNuvemLocal(db, itemBefore, nuvem.registro, nuvem.agendadoPara || itemBefore.hora)
+            updateStationActivity(db, '05-publicacao', {
+              status: 'ocioso',
+              tarefa: `Agendado na nuvem (${itemBefore.dia} ${itemBefore.hora})`,
+              diaAtual: itemBefore.dia,
+              pecaAtual: itemBefore.id,
+              progresso: 100,
+            })
+          } else if (payload.estado === 'ajuste' || payload.estado === 'descartado') {
+            registrarAgendamentoNuvemLocal(db, itemBefore, null)
+          }
           bus.emit('evento', { tipo: 'lote', acao: payload.estado, dia: payload.dia, id: payload.id })
-          if (contentType === 'application/json') return sendJson(200, { ok: true, result })
+          if (contentType === 'application/json') return sendJson(200, { ok: true, result, nuvem })
           res.writeHead(303, { Location: '/?dia=' + encodeURIComponent(payload.dia) + '&ok=1' })
           return res.end()
         }
@@ -606,6 +636,10 @@ function createAppServer(port, opts = {}) {
           const dryRun = Boolean(data.dryRun)
           const item = getItem(db, lotsDir, data.dia, data.id)
           insist(item && item.versao === data.versao, 'Peça ou versão inválida para publicar.')
+          if (!dryRun && cloudSchedulingEnabled()) {
+            await cancelarNaNuvem(data.dia, data.id, 'Substituído por publicação manual imediata')
+            registrarAgendamentoNuvemLocal(db, item, null)
+          }
           if (item.estado === 'pendente') {
             changeState(db, lotsDir, enviosDir, 'aprovado', data.dia, data.id, data.versao, '')
           }
@@ -624,9 +658,33 @@ function createAppServer(port, opts = {}) {
             pecaAtual: data.id,
             progresso: 60,
           })
-          const pub = await publicarNoInstagram(reserva, { dryRun })
-          if (!dryRun) {
-            changeState(db, lotsDir, enviosDir, 'confirmar', data.dia, data.id, data.versao, pub.permalink || pub.publicacaoId)
+          let pub
+          try {
+            pub = await publicarNoInstagram(reserva, { dryRun })
+            if (!dryRun) {
+              changeState(db, lotsDir, enviosDir, 'confirmar', data.dia, data.id, data.versao, pub.permalink || pub.publicacaoId)
+            }
+          } catch (err) {
+            if (!dryRun) {
+              const targetAction = item.estado === 'incerto' || err?.safeToRetry !== true ? 'incerto' : 'reabrir'
+              const reason =
+                targetAction === 'incerto'
+                  ? `Falha ao publicar manualmente: ${err.message}`
+                  : `Falha antes da Meta: ${err.message}`
+              try {
+                changeState(db, lotsDir, enviosDir, targetAction, data.dia, data.id, data.versao, reason.slice(0, 1900))
+              } catch {}
+            }
+            updateStationActivity(db, '05-publicacao', {
+              status: 'erro',
+              tarefa: `Erro ao publicar ${item.id}: ${err.message}`.slice(0, 260),
+              diaAtual: data.dia,
+              pecaAtual: data.id,
+              progresso: 0,
+              logNivel: 'erro',
+            })
+            bus.emit('evento', { tipo: 'lote', acao: 'erro-publicacao', dia: data.dia, id: data.id, erro: err.message })
+            throw err
           }
           updateStationActivity(db, '05-publicacao', {
             status: 'ocioso',
@@ -675,6 +733,11 @@ async function serve(port) {
     updateStation: (id, data) => updateStationActivity(db, id, data),
     reloadEnv: () => loadEnv(root, { override: true }),
     onEvent: (ev) => bus.emit('evento', ev),
+    cloudEnabled: () => cloudSchedulingEnabled(),
+    agendarNaNuvem: (dia, id, item) => agendarNaNuvem(db, lotsDir, dia, id, { item }),
+    buscarStatusNuvem: (filtros) => buscarStatusNuvem(filtros),
+    registrarAgendamentoNuvemLocal: (item, registro, agendadoPara) =>
+      registrarAgendamentoNuvemLocal(db, item, registro, agendadoPara),
   })
   const server = createAppServer(port)
   server.on('error', (err) => {
@@ -850,6 +913,10 @@ async function runCli() {
     const dryRun = Boolean(flags['dry-run'])
     const item = getItem(db, lotsDir, a1, a2)
     insist(item && item.versao === a3, 'Peça ou versão inválida para publicar.')
+    if (!dryRun && cloudSchedulingEnabled()) {
+      await cancelarNaNuvem(a1, a2, 'Substituído por publicação imediata via CLI')
+      registrarAgendamentoNuvemLocal(db, item, null)
+    }
     const reserva = dryRun
       ? {
           ...item,

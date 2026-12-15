@@ -8,6 +8,7 @@ const http = require('node:http')
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vinhedo-fabrica-test-'))
 const tempDb = path.join(tempRoot, 'fabrica.sqlite')
 process.env.FABRICA_DB_PATH = tempDb
+process.env.FABRICA_DISABLE_CLOUD = '1'
 
 const { openDb, getConfig, setConfig, acquireProductionLock, releaseProductionLock, getProductionLock } = require('../lib/db.cjs')
 const {
@@ -21,10 +22,17 @@ const {
 } = require('../lib/agentes.cjs')
 const { getItem, changeState, recordQa, listItems } = require('../lib/lotes.cjs')
 const { renderBatch } = require('../lib/compositor.cjs')
-const { getIntegrationHealth, publicarNoInstagram, testarConexoes } = require('../lib/publicador.cjs')
+const { fetchWithRetry, getIntegrationHealth, makeStageError, publicarNoInstagram, testarConexoes } = require('../lib/publicador.cjs')
 const { salvarReferenciaUpload, findReferenceImage, listarGarrafasComPreview } = require('../lib/garrafas.cjs')
 const { acompanhar, archiveOldAutomationChats } = require('../despacho.cjs')
 const { calcularPrecoStory10Off, formatBrl, gradeSemanalParaData, slugifyWine } = require('../lib/catalogo.cjs')
+const {
+  agendarNaNuvem,
+  cancelarNaNuvem,
+  cloudSchedulingEnabled,
+  registrarAgendamentoNuvemLocal,
+  toCampoGrandeIso,
+} = require('../lib/nuvem.cjs')
 
 const fabricaRoot = path.resolve(__dirname, '..')
 
@@ -704,5 +712,415 @@ describe('Fábrica Editorial Vinhedo Virtual — Testes Automatizados', () => {
     } finally {
       await new Promise((resolve) => mockServer.close(resolve))
     }
+  })
+
+  it('toCampoGrandeIso e agendarNaNuvem / cancelarNaNuvem funcionam com idempotência e cleanup', async () => {
+    assert.equal(toCampoGrandeIso('2026-12-14', '18:30'), '2026-12-14T18:30:00-04:00')
+    assert.throws(() => toCampoGrandeIso('14-12-2026', '18:30'))
+    assert.throws(() => toCampoGrandeIso('2026-12-14', '25:99'))
+    assert.equal(cloudSchedulingEnabled({ FABRICA_DISABLE_CLOUD: '1', VINHEDO_SUPABASE_URL: 'https://x.supabase.co', VINHEDO_SUPABASE_SERVICE_ROLE_KEY: 'svc' }), false)
+    assert.equal(cloudSchedulingEnabled({ VINHEDO_SUPABASE_URL: 'https://x.supabase.co', VINHEDO_SUPABASE_SERVICE_ROLE_KEY: 'svc' }), true)
+
+    const day = '2099-12-11'
+    const dayDir = path.join(testLotsDir, day)
+    fs.mkdirSync(dayDir, { recursive: true })
+    const s1 = path.join(tempRoot, 'out', 'A-slide-01.jpg')
+    fs.copyFileSync(s1, path.join(dayDir, 'A-feed.jpg'))
+    fs.writeFileSync(path.join(dayDir, 'A-legenda.txt'), 'Legenda nuvem.\n18+ · Beba com moderação.', 'utf8')
+    fs.writeFileSync(
+      path.join(dayDir, 'lote.json'),
+      JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '18:30', titulo: 'Post Nuvem' } } }),
+      'utf8'
+    )
+
+    const item = getItem(db, testLotsDir, day, 'A')
+    changeState(db, testLotsDir, testEnviosDir, 'aprovado', day, 'A', item.versao, '')
+
+    const fakeEnv = {
+      VINHEDO_SUPABASE_URL: 'https://mock.supabase.co',
+      VINHEDO_SUPABASE_SERVICE_ROLE_KEY: 'mock-service-role',
+    }
+    const store = []
+    let uploads = 0
+    const cleaned = []
+
+    const mockFetch = async (url, init = {}) => {
+      const method = (init.method || 'GET').toUpperCase()
+      const parsedUrl = new URL(url)
+      if (method === 'GET') {
+        const diaParam = parsedUrl.searchParams.get('dia')
+        const pecaParam = parsedUrl.searchParams.get('peca_id')
+        const filtered = store.filter((r) => {
+          if (diaParam && `eq.${r.dia}` !== diaParam) return false
+          if (pecaParam && `eq.${r.peca_id}` !== pecaParam) return false
+          return true
+        })
+        return new Response(JSON.stringify(filtered), { status: 200 })
+      }
+      if (method === 'POST') {
+        const payload = JSON.parse(init.body)
+        const row = { id: `uuid-${store.length + 1}`, ...payload }
+        store.push(row)
+        return new Response(JSON.stringify([row]), { status: 201 })
+      }
+      if (method === 'PATCH') {
+        const patch = JSON.parse(init.body)
+        const diaParam = parsedUrl.searchParams.get('dia')
+        const pecaParam = parsedUrl.searchParams.get('peca_id')
+        const estadoParam = parsedUrl.searchParams.get('estado')
+        const updated = []
+        for (const r of store) {
+          if (diaParam && `eq.${r.dia}` !== diaParam) continue
+          if (pecaParam && `eq.${r.peca_id}` !== pecaParam) continue
+          if (estadoParam && `eq.${r.estado}` !== estadoParam) continue
+          Object.assign(r, patch)
+          updated.push(r)
+        }
+        return new Response(JSON.stringify(updated), { status: 200 })
+      }
+      return new Response('[]', { status: 200 })
+    }
+
+    const uploadFn = async (files, prefix) => {
+      uploads += 1
+      return files.map((f, idx) => ({
+        objectName: `${prefix}/slide-${idx + 1}.jpg`,
+        publicUrl: `https://mock.supabase.co/storage/v1/object/public/instagram-fabrica/${prefix}/slide-${idx + 1}.jpg`,
+      }))
+    }
+    const cleanupFn = async (names) => {
+      cleaned.push(...names)
+    }
+
+    const first = await agendarNaNuvem(db, testLotsDir, day, 'A', { env: fakeEnv, fetchImpl: mockFetch, uploadFn, cleanupFn })
+    assert.equal(first.scheduled, true)
+    assert.equal(uploads, 1)
+    assert.equal(store.length, 1)
+    assert.equal(store[0].agendado_para, '2099-12-11T18:30:00-04:00')
+
+    const localAfter = getItem(db, testLotsDir, day, 'A')
+    assert.equal(localAfter.estado, 'aprovado')
+    assert.ok(String(localAfter.registroAgendamento || '').startsWith('Nuvem Supabase'))
+
+    const second = await agendarNaNuvem(db, testLotsDir, day, 'A', { env: fakeEnv, fetchImpl: mockFetch, uploadFn, cleanupFn })
+    assert.equal(second.alreadyScheduled, true)
+    assert.equal(uploads, 1)
+
+    const cancelRes = await cancelarNaNuvem(day, 'A', 'Ajuste solicitado', { env: fakeEnv, fetchImpl: mockFetch, cleanupFn })
+    assert.equal(cancelRes.cancelled, 1)
+    assert.equal(store[0].estado, 'cancelada')
+    assert.equal(cleaned.length, 1)
+
+    store[0].estado = 'publicando'
+    await assert.rejects(
+      () => cancelarNaNuvem(day, 'A', 'Tentativa concorrente', { env: fakeEnv, fetchImpl: mockFetch, cleanupFn }),
+      /publicada na nuvem/i
+    )
+  })
+
+  it('acompanhar sincroniza peça aprovada com a nuvem, evita duplicar localmente e concilia comprovante', async () => {
+    const day = '2099-12-12'
+    const dayDir = path.join(testLotsDir, day)
+    fs.mkdirSync(dayDir, { recursive: true })
+    const s1 = path.join(tempRoot, 'out', 'A-slide-01.jpg')
+    fs.copyFileSync(s1, path.join(dayDir, 'A-feed.jpg'))
+    fs.writeFileSync(path.join(dayDir, 'A-legenda.txt'), 'Legenda nuvem sync.\n18+ · Beba com moderação.', 'utf8')
+    fs.writeFileSync(
+      path.join(dayDir, 'lote.json'),
+      JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '19:00', titulo: 'Sync Nuvem' } } }),
+      'utf8'
+    )
+
+    const pastDay = '2099-12-09'
+    const pastDayDir = path.join(testLotsDir, pastDay)
+    fs.mkdirSync(pastDayDir, { recursive: true })
+    fs.copyFileSync(s1, path.join(pastDayDir, 'A-feed.jpg'))
+    fs.writeFileSync(path.join(pastDayDir, 'A-legenda.txt'), 'Legenda passada.\n18+ · Beba com moderação.', 'utf8')
+    fs.writeFileSync(
+      path.join(pastDayDir, 'lote.json'),
+      JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '10:00', titulo: 'Post Passado' } } }),
+      'utf8'
+    )
+    const pastItem = getItem(db, testLotsDir, pastDay, 'A')
+    changeState(db, testLotsDir, testEnviosDir, 'aprovado', pastDay, 'A', pastItem.versao, '')
+
+    const item = getItem(db, testLotsDir, day, 'A')
+    changeState(db, testLotsDir, testEnviosDir, 'aprovado', day, 'A', item.versao, '')
+
+    const cloudDb = []
+    let fakeClock = ['2099-12-12', '18:55']
+    let localPublishCalls = 0
+    const handle = acompanhar(db, (d, id) => getItem(db, testLotsDir, d, id), {
+      rootDir: fabricaRoot,
+      lotsDir: testLotsDir,
+      intervalMs: 600000,
+      nowClock: () => fakeClock,
+      listItems: () => listItems(db, testLotsDir),
+      changeState: (act, d, id, ver, val) => changeState(db, testLotsDir, testEnviosDir, act, d, id, ver, val),
+      cloudEnabled: () => true,
+      buscarStatusNuvem: async () => cloudDb,
+      agendarNaNuvem: async (d, id, targetItem) => {
+        cloudDb.push({
+          dia: d,
+          peca_id: id,
+          versao: targetItem.versao,
+          estado: 'agendada',
+          agendado_para: toCampoGrandeIso(d, targetItem.hora),
+        })
+        const reg = `Nuvem Supabase · ${targetItem.hora} CG`
+        registrarAgendamentoNuvemLocal(db, targetItem, reg, targetItem.hora)
+        return { ok: true, scheduled: true, registro: reg, agendadoPara: targetItem.hora }
+      },
+      registrarAgendamentoNuvemLocal: (it, reg, para) => registrarAgendamentoNuvemLocal(db, it, reg, para),
+      publicar: async () => {
+        localPublishCalls += 1
+        return { ok: true, publicacaoId: '999', permalink: 'https://www.instagram.com/p/LOCAL/' }
+      },
+    })
+    clearInterval(handle.timer)
+
+    await handle.verificar()
+    assert.equal(localPublishCalls, 0)
+    assert.equal(cloudDb.some((r) => r.dia === pastDay), false)
+    const afterSync = getItem(db, testLotsDir, day, 'A')
+    assert.equal(afterSync.estado, 'aprovado')
+    assert.equal(afterSync.registroAgendamento, 'Nuvem Supabase · 19:00 CG')
+
+    fakeClock = ['2099-12-12', '19:00']
+    await handle.verificar()
+    assert.equal(localPublishCalls, 0)
+
+    const targetCloud = cloudDb.find((r) => r.dia === day && r.peca_id === 'A')
+    assert.ok(targetCloud)
+    targetCloud.estado = 'publicado'
+    targetCloud.publicacao_id = '1800000000001'
+    targetCloud.permalink = 'https://www.instagram.com/p/NUVEM_OK/'
+
+    await handle.verificar()
+    assert.equal(localPublishCalls, 0)
+    const afterReceipt = getItem(db, testLotsDir, day, 'A')
+    assert.equal(afterReceipt.estado, 'publicado')
+    assert.equal(afterReceipt.permalink, 'https://www.instagram.com/p/NUVEM_OK/')
+  })
+
+  it('fetchWithRetry retenta falha transitória, detalha cause.code e bloqueia retry em media_publish', async () => {
+    let calls = 0
+    const okRes = await fetchWithRetry(
+      'https://example.test/ok',
+      { method: 'POST' },
+      {
+        stage: 'upload Storage',
+        safeToRetry: true,
+        retries: 2,
+        backoffMs: [0, 0],
+        fetchImpl: async () => {
+          calls += 1
+          if (calls < 3) {
+            const err = new TypeError('fetch failed')
+            err.cause = { code: 'ECONNRESET' }
+            throw err
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 })
+        },
+      }
+    )
+    assert.equal(okRes.status, 200)
+    assert.equal(calls, 3)
+
+    let exhaustedCalls = 0
+    await assert.rejects(
+      () =>
+        fetchWithRetry(
+          'https://example.test/fail',
+          { method: 'POST' },
+          {
+            stage: 'container',
+            safeToRetry: true,
+            retries: 1,
+            backoffMs: [0],
+            fetchImpl: async () => {
+              exhaustedCalls += 1
+              const err = new TypeError('fetch failed')
+              err.cause = { code: 'ENOTFOUND' }
+              throw err
+            },
+          }
+        ),
+      (err) => err.safeToRetry === true && /container: fetch failed \(ENOTFOUND\)/.test(err.message)
+    )
+    assert.equal(exhaustedCalls, 2)
+
+    let publishCalls = 0
+    await assert.rejects(
+      () =>
+        fetchWithRetry(
+          'https://example.test/publish',
+          { method: 'POST' },
+          {
+            stage: 'media_publish',
+            safeToRetry: false,
+            retries: 2,
+            backoffMs: [0, 0],
+            fetchImpl: async () => {
+              publishCalls += 1
+              const err = new TypeError('fetch failed')
+              err.cause = { code: 'ETIMEDOUT' }
+              throw err
+            },
+          }
+        ),
+      (err) => err.safeToRetry === false && /media_publish: fetch failed \(ETIMEDOUT\)/.test(err.message)
+    )
+    assert.equal(publishCalls, 1)
+  })
+
+  it('acompanhar reabre e retenta em erro safeToRetry=true, mas trava em incerto se erro vier de media_publish', async () => {
+    const day = '2099-12-13'
+    const dayDir = path.join(testLotsDir, day)
+    fs.mkdirSync(dayDir, { recursive: true })
+    const s1 = path.join(tempRoot, 'out', 'A-slide-01.jpg')
+    fs.copyFileSync(s1, path.join(dayDir, 'A-feed.jpg'))
+    fs.writeFileSync(path.join(dayDir, 'A-legenda.txt'), 'Legenda retry seguro.\n18+ · Beba com moderação.', 'utf8')
+    fs.copyFileSync(s1, path.join(dayDir, 'B-story.jpg'))
+    fs.writeFileSync(path.join(dayDir, 'B-legenda.txt'), 'Legenda media_publish.\n18+ · Beba com moderação.', 'utf8')
+    fs.writeFileSync(
+      path.join(dayDir, 'lote.json'),
+      JSON.stringify({
+        conta: '@vinhedovirtual',
+        pecas: {
+          A: { formato: 'Feed', hora: '12:00', titulo: 'Retry Seguro' },
+          B: { formato: 'Story', hora: '13:00', titulo: 'Sem Retry Publish' },
+        },
+      }),
+      'utf8'
+    )
+
+    const itemA = getItem(db, testLotsDir, day, 'A')
+    const itemB = getItem(db, testLotsDir, day, 'B')
+    changeState(db, testLotsDir, testEnviosDir, 'aprovado', day, 'A', itemA.versao, '')
+    changeState(db, testLotsDir, testEnviosDir, 'aprovado', day, 'B', itemB.versao, '')
+
+    let attemptsA = 0
+    let attemptsB = 0
+    const handle = acompanhar(db, (d, id) => getItem(db, testLotsDir, d, id), {
+      rootDir: fabricaRoot,
+      lotsDir: testLotsDir,
+      intervalMs: 600000,
+      retryBackoffSec: 0,
+      nowClock: () => [day, '13:05'],
+      listItems: () => listItems(db, testLotsDir).filter((i) => i.dia === day),
+      changeState: (act, d, id, ver, val) => changeState(db, testLotsDir, testEnviosDir, act, d, id, ver, val),
+      cloudEnabled: () => false,
+      publicar: async (reserva) => {
+        if (reserva.id === 'A') {
+          attemptsA += 1
+          if (attemptsA === 1) {
+            throw makeStageError('upload Storage: fetch failed (ECONNRESET)', { stage: 'upload', safeToRetry: true })
+          }
+          return { ok: true, publicacaoId: '1800000000010', permalink: 'https://www.instagram.com/p/RETRY_OK/' }
+        }
+        attemptsB += 1
+        throw makeStageError('media_publish: fetch failed (ETIMEDOUT)', { stage: 'media_publish', safeToRetry: false })
+      },
+    })
+    clearInterval(handle.timer)
+
+    await handle.verificar()
+    assert.equal(attemptsA, 1)
+    assert.equal(getItem(db, testLotsDir, day, 'A').estado, 'aprovado')
+    assert.equal(attemptsB, 1)
+    assert.equal(getItem(db, testLotsDir, day, 'B').estado, 'incerto')
+
+    await handle.verificar()
+    assert.equal(attemptsA, 2)
+    assert.equal(getItem(db, testLotsDir, day, 'A').estado, 'publicado')
+    assert.equal(getItem(db, testLotsDir, day, 'A').permalink, 'https://www.instagram.com/p/RETRY_OK/')
+    assert.equal(attemptsB, 1)
+  })
+
+  it('changeState recupera peça em incerto (confirmar e descartar expirada) e nuvem erro converte para incerto', async () => {
+    const expiredDay = '2020-02-02'
+    const expDir = path.join(testLotsDir, expiredDay)
+    fs.mkdirSync(expDir, { recursive: true })
+    const s1 = path.join(tempRoot, 'out', 'A-slide-01.jpg')
+    fs.copyFileSync(s1, path.join(expDir, 'A-feed.jpg'))
+    fs.writeFileSync(path.join(expDir, 'A-legenda.txt'), 'Recuperar.\n18+ · Beba com moderação.', 'utf8')
+    fs.copyFileSync(s1, path.join(expDir, 'B-story.jpg'))
+    fs.writeFileSync(path.join(expDir, 'B-legenda.txt'), 'Descartar.\n18+ · Beba com moderação.', 'utf8')
+    fs.writeFileSync(
+      path.join(expDir, 'lote.json'),
+      JSON.stringify({
+        conta: '@vinhedovirtual',
+        pecas: {
+          A: { formato: 'Feed', hora: '10:00', titulo: 'Recuperar Expirada' },
+          B: { formato: 'Story', hora: '11:00', titulo: 'Descartar Expirada' },
+        },
+      }),
+      'utf8'
+    )
+
+    const expA = getItem(db, testLotsDir, expiredDay, 'A')
+    const expB = getItem(db, testLotsDir, expiredDay, 'B')
+    db.prepare("INSERT OR REPLACE INTO fila (dia,id,versao,estado,motivo,comprovante) VALUES (?,?,?,?,?,?)").run(
+      expiredDay,
+      'A',
+      expA.versao,
+      'incerto',
+      'Falha antiga',
+      ''
+    )
+    db.prepare("INSERT OR REPLACE INTO fila (dia,id,versao,estado,motivo,comprovante) VALUES (?,?,?,?,?,?)").run(
+      expiredDay,
+      'B',
+      expB.versao,
+      'incerto',
+      'Falha antiga',
+      ''
+    )
+
+    const reserva = changeState(db, testLotsDir, testEnviosDir, 'reservar', expiredDay, 'A', expA.versao, 'agora')
+    assert.equal(reserva.estado, 'reservado')
+    changeState(db, testLotsDir, testEnviosDir, 'confirmar', expiredDay, 'A', expA.versao, 'https://www.instagram.com/p/RECUP/')
+    assert.equal(getItem(db, testLotsDir, expiredDay, 'A').estado, 'publicado')
+
+    changeState(db, testLotsDir, testEnviosDir, 'descartado', expiredDay, 'B', expB.versao, 'Descartada após conferência')
+    assert.equal(getItem(db, testLotsDir, expiredDay, 'B').estado, 'descartado')
+
+    const cloudDay = '2099-12-14'
+    const cDir = path.join(testLotsDir, cloudDay)
+    fs.mkdirSync(cDir, { recursive: true })
+    fs.copyFileSync(s1, path.join(cDir, 'A-feed.jpg'))
+    fs.writeFileSync(path.join(cDir, 'A-legenda.txt'), 'Nuvem erro.\n18+ · Beba com moderação.', 'utf8')
+    fs.writeFileSync(
+      path.join(cDir, 'lote.json'),
+      JSON.stringify({ conta: '@vinhedovirtual', pecas: { A: { formato: 'Feed', hora: '18:30', titulo: 'Erro Nuvem' } } }),
+      'utf8'
+    )
+    const cA = getItem(db, testLotsDir, cloudDay, 'A')
+    changeState(db, testLotsDir, testEnviosDir, 'aprovado', cloudDay, 'A', cA.versao, '')
+
+    const handle = acompanhar(db, (d, id) => getItem(db, testLotsDir, d, id), {
+      rootDir: fabricaRoot,
+      lotsDir: testLotsDir,
+      intervalMs: 600000,
+      nowClock: () => [cloudDay, '19:00'],
+      listItems: () => listItems(db, testLotsDir).filter((i) => i.dia === cloudDay),
+      changeState: (act, d, id, ver, val) => changeState(db, testLotsDir, testEnviosDir, act, d, id, ver, val),
+      cloudEnabled: () => true,
+      buscarStatusNuvem: async () => [{ dia: cloudDay, peca_id: 'A', versao: cA.versao, estado: 'erro', ultimo_erro: 'Meta 500 persistente' }],
+      agendarNaNuvem: async () => {
+        throw new Error('Não deve tentar reagendar')
+      },
+      registrarAgendamentoNuvemLocal: (it, reg, para) => registrarAgendamentoNuvemLocal(db, it, reg, para),
+      publicar: async () => {
+        throw new Error('Não deve publicar localmente após erro da nuvem')
+      },
+    })
+    clearInterval(handle.timer)
+
+    await handle.verificar()
+    const afterCloudErr = getItem(db, testLotsDir, cloudDay, 'A')
+    assert.equal(afterCloudErr.estado, 'incerto')
+    assert.match(afterCloudErr.motivo, /Meta 500 persistente/)
   })
 })

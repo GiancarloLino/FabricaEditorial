@@ -290,15 +290,18 @@ function changeState(db, lotsDir, enviosDir, action, dia, id, version, value = '
     const record = reporting ? tracking(db, item) : tracking(db, { dia, id, versao: version, estado: previous })
 
     if (DECISIONS.has(action)) {
+      const discardingUncertain = action === 'descartado' && previous === 'incerto'
       insist(previous !== 'descartado', 'Esta peça foi descartada.')
-      insist(!IMMUTABLE.has(previous), 'Esta peça já tem um envio reservado ou registrado.')
+      if (!discardingUncertain) {
+        insist(!IMMUTABLE.has(previous), 'Esta peça já tem um envio reservado ou registrado.')
+        insist(!expired(item), 'O horário desta peça já passou. Consulte o histórico ou prepare um novo horário para aprovação.')
+      }
       reason = String(value || '').trim()
       insist(reason.length <= 2000 && (action !== 'ajuste' || reason.length), 'Descreva o ajuste em até 2.000 caracteres.')
-      insist(!expired(item), 'O horário desta peça já passou. Consulte o histórico ou prepare um novo horário para aprovação.')
       if (action === 'aprovado') insist(item.conta && CLOCK_PATTERN.test(item.hora), 'Defina conta e horário antes da aprovação.')
     } else if (action === 'reservar') {
       const [today, now] = localDateTime()
-      insist(previous === 'aprovado', 'Somente uma peça aprovada pode ser reservada.')
+      insist(previous === 'aprovado' || (previous === 'incerto' && value === 'agora'), 'Somente uma peça aprovada pode ser reservada.')
       const future = item.dia > today || (item.dia === today && item.hora > now)
       insist(!value || value === 'agendar' || value === 'agora', 'Modo de reserva inválido.')
       if (value !== 'agora') {
@@ -335,6 +338,11 @@ function changeState(db, lotsDir, enviosDir, action, dia, id, version, value = '
       )
       state = 'reservado'
       record.agendadoPara = item.dia + ' ' + item.hora
+    } else if (action === 'reabrir') {
+      insist(previous === 'reservado', 'Somente um envio reservado pode ser reaberto para retentativa.')
+      state = 'aprovado'
+      reason = String(value || '').trim().slice(0, 2000)
+      proof = ''
     } else if (reporting) {
       insist(['reservado', 'incerto', 'agendada'].includes(previous) || (previous === 'publicado' && receipt), 'Não há envio em aberto para reconciliar.')
       if (action === 'agendada') {

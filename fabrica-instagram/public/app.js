@@ -1279,6 +1279,7 @@
         const key = pieceKey(p)
         const locked = p.expirada || ['descartado', 'reservado', 'agendada', 'incerto', 'publicado'].includes(p.estado)
         const canPublish = !p.expirada && ['pendente', 'aprovado'].includes(p.estado)
+        const canRecoverUncertain = p.estado === 'incerto'
         const savedNote = state.pieceNotes.has(key) ? state.pieceNotes.get(key) : ''
         const dryPlan = state.dryRunPlans.get(key)
         const stateLabel = p.expirada && p.estado === 'pendente' ? 'Horário expirado' : PIECE_LABELS[p.estado] || p.estado
@@ -1333,7 +1334,9 @@
 
                 ${
                   p.estado === 'aprovado' && !p.expirada
-                    ? `<div class="qa-note-box is-aprovado"><strong>Agendamento automático ativo:</strong> o servidor publicará em segundo plano em ${esc(p.dia.split('-').reverse().join('/'))} às ${esc(p.hora || '--:--')} (horário de Campo Grande).</div>`
+                    ? String(p.registroAgendamento || '').startsWith('Nuvem Supabase')
+                      ? `<div class="qa-note-box is-aprovado"><strong>Agendado na nuvem (Supabase):</strong> publica sozinho em ${esc(p.dia.split('-').reverse().join('/'))} às ${esc(p.hora || '--:--')} (CG), mesmo com o notebook desligado.</div>`
+                      : `<div class="qa-note-box is-aprovado"><strong>Agendamento automático ativo:</strong> o servidor publicará em segundo plano em ${esc(p.dia.split('-').reverse().join('/'))} às ${esc(p.hora || '--:--')} (horário de Campo Grande).</div>`
                     : ''
                 }
 
@@ -1372,6 +1375,14 @@
                       <button type="button" class="btn btn-secondary btn-sm" data-publish="dry" data-piece-key="${esc(key)}">Simular Publicação (Dry-Run)</button>
                       <button type="button" class="btn btn-secondary btn-sm" data-publish="real" data-piece-key="${esc(key)}">Publicar agora</button>
                     </div>
+                  `
+                      : canRecoverUncertain
+                      ? `
+                    <div class="decision-actions">
+                      <button type="button" class="btn btn-primary btn-sm" data-publish="real" data-piece-key="${esc(key)}">Tentar publicar agora</button>
+                      <button type="button" class="btn btn-danger btn-sm" data-decide="descartado" data-piece-key="${esc(key)}">Descartar</button>
+                    </div>
+                    <div class="doc-save-status">Confirme antes no Instagram se esta peça já não subiu; se não estiver lá, clique em "Tentar publicar agora".</div>
                   `
                       : `<div class="doc-save-status">Peça em estado final (${esc(stateLabel)}).</div>`
                   }
@@ -1562,6 +1573,7 @@
             }
           } catch (err) {
             showBanner(err.message, 'error')
+            await refreshSnapshot()
           } finally {
             setBusy(btn, false)
           }
@@ -1571,12 +1583,15 @@
           const metaReady = Boolean(state.snapshot?.saude?.meta?.prontaParaPublicar)
           const horaLabel = p.hora || 'agendar'
           const contaLabel = p.conta || '@vinhedovirtual'
+          const isRecover = p.estado === 'incerto'
           openConfirm({
-            title: `Publicar peça ${p.id} (${p.formato}) agora?`,
-            description: metaReady
+            title: isRecover ? `Reenviar peça ${p.id} (${p.formato}) agora?` : `Publicar peça ${p.id} (${p.formato}) agora?`,
+            description: isRecover
+              ? `Confirme antes no Instagram (${contaLabel}) se esta peça não foi postada. Se tiver certeza de que falhou, o envio imediato vai publicá-la agora.`
+              : metaReady
               ? `Atenção: isto ignora o horário agendado (${horaLabel}) e publica imediatamente no ${contaLabel} agora.`
               : `Atenção: isto ignora o horário agendado (${horaLabel}) e publica imediatamente no ${contaLabel} agora. As credenciais da Meta Graph API ainda têm pendências e o envio pode ser bloqueado.`,
-            confirmLabel: 'Publicar agora',
+            confirmLabel: isRecover ? 'Sim, tentar publicar agora' : 'Publicar agora',
             onConfirm: executePublish,
           })
           return
