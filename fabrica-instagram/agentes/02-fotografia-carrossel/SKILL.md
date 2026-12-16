@@ -23,7 +23,8 @@ node painel.cjs lock liberar
 
 ## Regras de Composição e Variedade
 - **Cenas com vida e zero marca d'água `"VIVINO"`**: alternar entre comida apetitosa real (churrasco, pizza, massas, tábuas de queijo, frutos do mar), mão servindo na taça, brinde e close com garrafa suando gelada. **Sempre** pedir ao `image-generator` para omitir qualquer logotipo `"VIVINO"` do vidro da garrafa de referência.
-- **Não repetir o mesmo molde**: alternar entre `capa_impacto`, `slide_lista`, `story_oferta`, `slide_comparativo`, `slide_dica`, `capa_editorial`, `story_conversa` e `story_contemplativo`.
+- **Não repetir o mesmo molde e garantir ritmo de foto cheia**: em carrosséis de 5 slides, garantir **pelo menos 3 slides de foto cheia** (`capa_impacto`, `slide_cena_impacto`, `slide_revelacao`, `slide_cta`) — **nunca** empilhar 3 slides claros de papel em sequência. Alternar com `slide_mito_verdade`, `slide_lista`, `slide_comparativo`, `slide_dica`, `story_oferta`, `story_conversa` e `story_contemplativo`.
+- **Pontes de curiosidade (`proximoGancho`) e CTA final (`ctaDestaque`)**: preencher `proximoGancho` nos slides `1..N-1` em vez de repetir apenas *"Deslize →"*, manter **máximo ~25 palavras por slide** e usar `ctaDestaque` no `slide_cta` final (o compositor já suprime automaticamente `"Deslize →"` quando `slideNum === totalSlides`).
 - **Regras comerciais no layout**:
   - **Feed / Carrossel**: **proibido** exibir preço ou quantidade de estoque.
   - **Story de oferta (`story_oferta`)**: passar `selo`, `titulo`, `texto`, `precoDe` (`preco_unidade_brl`), `precoPor` (`preco_story_10off_brl`) e `cta` (`"Curta ou responda este Story e garanta os 10% OFF"`). Nunca citar quantidade em estoque.

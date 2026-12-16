@@ -31,7 +31,12 @@ node painel.cjs perguntar 04-revisao-qa "<pergunta objetiva>" --dia=AAAA-MM-DD -
      - **Feed ou Carrossel com preço (R\$)** → **REPROVAR** imediatamente.
      - **Story com preço sem 10% OFF exato ou sem a mecânica "curtir ou responder"** → conferir `node painel.cjs catalogo` (`preco_unidade_brl` e `preco_story_10off_brl`); se o desconto não for exatamente 10% ou faltar a instrução de *"Curta ou responda este Story..."*, **REPROVAR**.
      - **Qualquer menção a quantidade de estoque** (ex.: *"últimas X garrafas"*, *"apenas Y unidades"*) → **REPROVAR** imediatamente.
-   - **Tom "Amigo bom de mesa" & Banimento de Clichês**: o texto deve prender atenção e gerar desejo — reprovar se a legenda repetir carimbo robótico como *"seco — sem açúcar residual"* sem necessidade, virar ficha técnica engessada de °C/barrica/altitude ou repetir a fórmula visual/textual do dia anterior.
+   - **Tom "Amigo bom de mesa" & Alta Retenção de Carrossel (BLOQUEIO SE CHATO/CANSATIVO)**: o texto deve prender atenção na hora. **REPROVAR** imediatamente se o carrossel tiver:
+     - capa morna/educada sem gancho de curiosidade ou conflito (ex.: apenas *"D.V. Catena para hoje"*);
+     - slide com **mais de 35 palavras** ou parede cansativa de texto;
+     - **3 slides claros/bege de papel em sequência** sem foto cheia, ou área branca/vazia gigante sob cards em `slide_comparativo`/`slide_mito_verdade`;
+     - jargão de sommelier/apostila banido (*"seco — sem açúcar residual"*, *"taninos macios/sedosos"*, *"acidez equilibrada/limpa"*, *"notas de ameixa e amora"*, *"final longo e persistente"*, *"terroir elegante"*);
+     - ausência de ponte de curiosidade (`proximoGancho`) entre slides `1..N-1` no carrossel narrativo ou presença de **`"Deslize →"` no último slide** (`slideNum === totalSlides`).
    - **Fidelidade factual**: legenda (`LETRA-legenda.txt`) e arte batem com `ficha.json` e Supabase; **zero** preço, safra ou depoimento inventado.
    - **Alcance nacional (sem trava regional)**: apelo universal no Brasil por padrão (*"para a sua mesa"*, *"enviamos para todo o Brasil"*), citando Campo Grande/entrega local apenas pontualmente (`1–2x` por semana).
    - **Compliance álcool**: indicação discreta `18+ · Beba com moderação` presente.

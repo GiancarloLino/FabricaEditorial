@@ -33,7 +33,7 @@ const {
   getStationMessages,
 } = require('../lib/agentes.cjs')
 const { getItem, changeState, recordQa, listItems, updatePieceFields, days } = require('../lib/lotes.cjs')
-const { renderBatch } = require('../lib/compositor.cjs')
+const { renderBatch, buildSlideHtml } = require('../lib/compositor.cjs')
 const { getVideoCapability, validateReelManifest } = require('../lib/video.cjs')
 const { parseFlags, help: cliHelp } = require('../lib/cli.cjs')
 const { execFileSync } = require('node:child_process')
@@ -1791,6 +1791,168 @@ describe('Fábrica Editorial Vinhedo Virtual — Testes Automatizados', () => {
       assert.equal(typeof parsed.ffmpegDisponivel, 'boolean')
     } finally {
       setConfig(db, 'video_fase2', 'false')
+    }
+  })
+
+  it('compositor v2 gera novos layouts de retenção, proximoGancho, ctaDestaque e suprime Deslize no último slide', () => {
+    const baseImg = path.join(fabricaRoot, 'acervo', 'cenarios', '02-aparador-calicanto-base.png')
+    const htmlCena = buildSlideHtml(
+      {
+        layout: 'slide_cena_impacto',
+        imagem: baseImg,
+        kicker: 'Na taça',
+        numero: '02',
+        titulo: 'Gelo no tinto não salva',
+        texto: 'Só 15 minutos na porta da geladeira já mudam tudo.',
+        slideNum: 2,
+        totalSlides: 5,
+        proximoGancho: 'O segredo tá no 4 →',
+      },
+      1080,
+      1350
+    )
+    assert.match(htmlCena, /scene-tag/)
+    assert.match(htmlCena, /scene-num/)
+    assert.match(htmlCena, /zone-bottom-strong/)
+    assert.match(htmlCena, /O segredo tá no 4 →/)
+    assert.doesNotMatch(htmlCena, /Deslize →/)
+
+    const htmlMito = buildSlideHtml(
+      {
+        layout: 'slide_mito_verdade',
+        imagem: baseImg,
+        kicker: 'Mito comum',
+        titulo: 'Tinto não se bebe quente',
+        mitoLabel: 'Erro clássico',
+        mito: 'Abrir a 26 °C e achar que o vinho é pesado demais.',
+        verdadeLabel: 'Na prática',
+        verdade: 'Refrescar 15 min deixa a fruta viva e a taça macia.',
+        slideNum: 2,
+        totalSlides: 5,
+        proximoGancho: 'A prova tá no 3 →',
+      },
+      1080,
+      1350
+    )
+    assert.match(htmlMito, /mv-stack/)
+    assert.match(htmlMito, /is-mito/)
+    assert.match(htmlMito, /is-verdade/)
+    assert.match(htmlMito, /mv-photo/)
+    assert.match(htmlMito, /A prova tá no 3 →/)
+
+    const htmlRev = buildSlideHtml(
+      {
+        layout: 'slide_revelacao',
+        imagem: baseImg,
+        selo: 'A VIRADA',
+        titulo: 'O segredo nunca foi o preço',
+        destaque: 'Cabernet Franc com frescor direto da taça',
+        texto: 'Carne na brasa agradece na primeira garfada.',
+        slideNum: 4,
+        totalSlides: 5,
+        proximoGancho: 'Me diz no próximo →',
+      },
+      1080,
+      1350
+    )
+    assert.match(htmlRev, /reveal-selo/)
+    assert.match(htmlRev, /reveal-highlight/)
+    assert.match(htmlRev, /zone-reveal/)
+    assert.match(htmlRev, /Me diz no próximo →/)
+
+    const htmlCtaFinal = buildSlideHtml(
+      {
+        layout: 'slide_cta',
+        imagem: baseImg,
+        kicker: 'Sua vez',
+        titulo: 'Qual abre no seu fim de semana?',
+        texto: 'Responde abaixo que eu te ajudo a escolher sem erro.',
+        ctaDestaque: 'Comente QUERO no post',
+        slideNum: 5,
+        totalSlides: 5,
+      },
+      1080,
+      1350
+    )
+    assert.match(htmlCtaFinal, /cta-pill/)
+    assert.match(htmlCtaFinal, /Comente QUERO no post/)
+    assert.doesNotMatch(htmlCtaFinal, /Deslize →/)
+
+    const htmlCompFinal = buildSlideHtml(
+      {
+        layout: 'slide_comparativo',
+        titulo: 'Comparativo direto',
+        esquerdaTitulo: 'Quente',
+        esquerdaItens: ['Álcool sobressai'],
+        direitaTitulo: 'No ponto',
+        direitaItens: ['Fruta fresca'],
+        slideNum: 5,
+        totalSlides: 5,
+      },
+      1080,
+      1350
+    )
+    assert.doesNotMatch(htmlCompFinal, /Deslize →/)
+
+    const outDir = path.join(tempRoot, 'out-carrossel-v2')
+    const rendered = renderBatch([
+      {
+        saida: path.join(outDir, '01-cena.jpg'),
+        formato: 'Carrossel',
+        layout: 'slide_cena_impacto',
+        imagem: baseImg,
+        kicker: 'Cena viva',
+        numero: '03',
+        titulo: 'Churrasco pede taça viva',
+        texto: 'Temperatura certa acorda a garrafa.',
+        slideNum: 3,
+        totalSlides: 5,
+        proximoGancho: 'A virada tá no 4 →',
+      },
+      {
+        saida: path.join(outDir, '02-mito.jpg'),
+        formato: 'Carrossel',
+        layout: 'slide_mito_verdade',
+        imagem: baseImg,
+        kicker: 'Erro comum',
+        titulo: 'Temperatura muda tudo',
+        mito: 'Deixar a garrafa no calor antes de abrir.',
+        verdade: '15 min na geladeira antes da brasa.',
+        slideNum: 2,
+        totalSlides: 5,
+        proximoGancho: 'Olha a carne no 3 →',
+      },
+      {
+        saida: path.join(outDir, '03-revelacao.jpg'),
+        formato: 'Carrossel',
+        layout: 'slide_revelacao',
+        imagem: baseImg,
+        selo: 'A VIRADA',
+        titulo: 'O rótulo certo pro ponto da carne',
+        destaque: 'Sem pesar depois do primeiro corte',
+        slideNum: 4,
+        totalSlides: 5,
+        proximoGancho: 'Qual você escolhe? →',
+      },
+      {
+        saida: path.join(outDir, '04-cta.jpg'),
+        formato: 'Carrossel',
+        layout: 'slide_cta',
+        imagem: baseImg,
+        kicker: 'Na mesa',
+        titulo: 'Você esfria o tinto antes?',
+        ctaDestaque: 'Responde SIM ou NÃO',
+        slideNum: 5,
+        totalSlides: 5,
+      },
+    ])
+
+    assert.equal(rendered.length, 4)
+    for (const r of rendered) {
+      assert.equal(r.width, 1080)
+      assert.equal(r.height, 1350)
+      const hdr = fs.readFileSync(r.saida).subarray(0, 3)
+      assert.deepEqual([...hdr], [0xff, 0xd8, 0xff])
     }
   })
 })

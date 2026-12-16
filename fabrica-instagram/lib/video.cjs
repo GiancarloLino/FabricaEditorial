@@ -52,6 +52,44 @@ function findFfmpeg() {
     }
   }
 
+  if (!found && process.env.LOCALAPPDATA) {
+    try {
+      const wingetPkgRoot = path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Packages')
+      if (fs.existsSync(wingetPkgRoot)) {
+        const pkgDirs = fs
+          .readdirSync(wingetPkgRoot, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && d.name.toLowerCase().startsWith('gyan.ffmpeg'))
+        for (const pkg of pkgDirs) {
+          const pkgPath = path.join(wingetPkgRoot, pkg.name)
+          const direct = path.join(pkgPath, 'ffmpeg.exe')
+          const directBin = path.join(pkgPath, 'bin', 'ffmpeg.exe')
+          if (fs.existsSync(direct)) {
+            found = direct
+            break
+          }
+          if (fs.existsSync(directBin)) {
+            found = directBin
+            break
+          }
+          const subDirs = fs.readdirSync(pkgPath, { withFileTypes: true }).filter((s) => s.isDirectory())
+          for (const sub of subDirs) {
+            const subBin = path.join(pkgPath, sub.name, 'bin', 'ffmpeg.exe')
+            const subDirect = path.join(pkgPath, sub.name, 'ffmpeg.exe')
+            if (fs.existsSync(subBin)) {
+              found = subBin
+              break
+            }
+            if (fs.existsSync(subDirect)) {
+              found = subDirect
+              break
+            }
+          }
+          if (found) break
+        }
+      }
+    } catch {}
+  }
+
   cachedFfmpeg = { key: envPath, value: found, expiresAt: now + FFMPEG_CACHE_TTL_MS }
   return found
 }
@@ -166,21 +204,27 @@ function renderReelFromManifest(manifest, opts = {}) {
 
     const args = ['-y']
     for (let i = 0; i < resolvedImages.length; i++) {
-      args.push('-loop', '1', '-t', String(norm.cenas[i].duracaoSeg), '-i', resolvedImages[i])
+      args.push('-i', resolvedImages[i])
     }
     args.push('-f', 'lavfi', '-t', String(norm.totalDuracao), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100')
 
     const filterParts = []
     const concatInputs = []
     for (let i = 0; i < norm.cenas.length; i++) {
-      const frames = Math.max(1, Math.round(norm.cenas[i].duracaoSeg * norm.fps))
+      const dur = norm.cenas[i].duracaoSeg
+      const frames = Math.max(1, Math.round(dur * norm.fps))
       const zoomExpr =
         norm.cenas[i].movimento === 'zoom_out'
-          ? `if(eq(on,1),1.08,max(zoom-0.0007,1.0))`
-          : `min(zoom+0.0007,1.08)`
+          ? `if(lte(on,1),1.05,max(zoom-0.0004,1.0))`
+          : `min(zoom+0.0004,1.05)`
+      const fades = []
+      if (i > 0) fades.push('fade=t=in:st=0:d=0.25')
+      if (i < norm.cenas.length - 1) fades.push(`fade=t=out:st=${Math.max(0.5, dur - 0.25).toFixed(2)}:d=0.25`)
+      const fadeStr = fades.length ? `,${fades.join(',')}` : ''
       filterParts.push(
         `[${i}:v]scale=${norm.largura}:${norm.altura}:force_original_aspect_ratio=increase,crop=${norm.largura}:${norm.altura},` +
-          `zoompan=z='${zoomExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${norm.largura}x${norm.altura}:fps=${norm.fps},setsar=1[v${i}]`
+          `zoompan=z='${zoomExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${norm.largura}x${norm.altura}:fps=${norm.fps}` +
+          `${fadeStr},setsar=1,format=yuv420p[v${i}]`
       )
       concatInputs.push(`[v${i}]`)
     }

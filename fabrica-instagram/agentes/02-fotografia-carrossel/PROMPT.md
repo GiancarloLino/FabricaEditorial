@@ -32,11 +32,14 @@ node painel.cjs perguntar 02-fotografia-carrossel "<pergunta objetiva>" --dia=AA
    - Se **não** existir referência verificada da garrafa em `acervo/garrafas/<slug>/referencia.*`: **não invente garrafa** — escolha entre (a) compor uma cena editorial limpa de taça/mesa/comida **sem garrafa com marca**, ou (b) perguntar ao proprietário via `node painel.cjs perguntar 02-fotografia-carrossel "..." --dia=AAAA-MM-DD --peca=A`.
    - Se `04-revisao-qa` ou a inspeção prévia notar qualquer desvio do rótulo, cápsula, brasão ou presença de marca d'água `"VIVINO"`, regerar a imagem-base antes de compor.
 3. **Composição tipográfica e layouts modernos via `node painel.cjs compor <manifest.json>`**:
-   - Alternar ativamente os layouts de `lib/compositor.cjs` conforme o dia:
-     - **`capa_impacto`**: Feed/capa com título de gancho forte (4–7 palavras) em foto cheia viva, sem pílula engessada no topo.
-     - **`slide_lista`**: card limpo de curadoria/ranking (*"Se você gosta de X → prova esse Y"* / *"3 escolhas sem erro"*).
-     - **`story_oferta`**: vitrine 10% OFF nos Stories (`selo`, `titulo`, `texto`, `precoDe`, `precoPor`, `cta` *"Curta ou responda este Story e garanta os 10% OFF"*).
-     - Também usar quando apropriado: `capa_editorial`, `feed_editorial`, `slide_comparativo`, `slide_dica`, `slide_cta`, `story_conversa`, `story_contemplativo`.
+   - Alternar ativamente os layouts de `lib/compositor.cjs` garantindo ritmo visual (nos carrosséis de 5 slides, usar **no mínimo 3 slides de foto cheia**, **nunca** 3 slides claros de texto seguidos e **máximo 25 palavras por slide**):
+     - **`capa_impacto`**: Feed/capa com gancho open-loop forte (4–8 palavras) em foto cheia viva, sem pílula engessada no topo.
+     - **`slide_cena_impacto`**: slide de foto cheia apetitosa com degradê inferior forte (`numero` opcional + título de impacto + 1 frase curta, mantendo a cena/prato/taça livre no centro).
+     - **`slide_mito_verdade`**: cartão duplo vertical comparando `mitoLabel`/`mito` vs. `verdadeLabel`/`verdade`, obrigatoriamente com `imagem` de rodapé sempre que disponível para zero espaço morto.
+     - **`slide_revelacao`**: slide do **Plot Twist** (tipicamente 4/5) com `selo` dourado (*"A VIRADA"*), `destaque` e foto protagonista nítida.
+     - **`slide_cta`**: fechamento visual em foto cheia com `ctaDestaque` (pílula dourada de ação) e **zero `"Deslize →"`** automático no último slide (`slideNum >= totalSlides`).
+     - **`proximoGancho`**: usar nos slides `1` a `N-1` para criar micro-pontes de curiosidade no rodapé (ex.: *"O 2º erro custa caro →"*, *"A virada tá no 4 →"*) no lugar do genérico `"Deslize →"`.
+     - **`slide_lista`**, **`slide_comparativo`**, **`slide_dica`**, **`capa_editorial`**, **`feed_editorial`**, **`story_oferta`**, **`story_conversa`**, **`story_contemplativo`**: manter quando fizer sentido no mix da semana.
    - **Regras comerciais obrigatórias:** nunca incluir preços em Feed/Carrossel, nunca mencionar quantidade de estoque em nenhuma peça e, em Story com preço, usar apenas `story_oferta` com exatamente 10% OFF (`preco_unidade_brl` → `preco_story_10off_brl` do catálogo) e chamada para curtir/responder o Story.
    - Manter alcance nacional no Brasil por padrão (*"para a sua mesa"*, *"enviamos para todo o Brasil"*).
    - Paleta oficial Vinhedo Virtual:

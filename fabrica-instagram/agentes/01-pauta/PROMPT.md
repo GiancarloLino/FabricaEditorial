@@ -51,12 +51,19 @@ node painel.cjs lock liberar
    - Se mesmo após a busca não houver foto oficial verificável da garrafa, **nunca** prossiga com garrafa inventada: escolha outro rótulo validado do catálogo, paute uma peça educativa sem garrafa específica (apenas taça/mesa) ou pergunte ao proprietário via `node painel.cjs perguntar 01-pauta "..." --dia=AAAA-MM-DD`.
 5. **Entregar o briefing para `02-fotografia-carrossel`**:
    - Definir para cada peça (`A`, `C`, `D`...): formato (`Feed`, `Carrossel` ou `Story`), horário em `America/Campo_Grande`, cenário-base (`acervo/cenarios/CATALOGO_CENARIOS.md`), vinho e caminho de referência (se aplicável), textos slide a slide (para Carrossel), legenda completa (`LETRA-legenda.txt`; no caso de `Story`, apenas transcrição limpa do texto da imagem + `18+ · Beba com moderação.`), CTA único, `18+ · Beba com moderação` discreto e fontes verificadas.
+   - **Arquitetura Obrigatória de Carrossel (5 slides `4:5` — Curiosidade + Plot Twist)**:
+     - **Slide 1 (`capa_impacto`)**: gancho open-loop de 4–8 palavras sem entregar a resposta, com `proximoGancho` (ex.: *"O 2º mito custa caro →"*). **Proibido** capa educada que só anuncia nome/uva do vinho.
+     - **Slide 2 (`slide_mito_verdade` ou `slide_cena_impacto`)**: quebra o hábito ou erro comum que faz o consumidor errar na compra/serviço, fechando com `proximoGancho`.
+     - **Slide 3 (`slide_cena_impacto` ou `slide_lista`)**: foto viva apetitosa (mão servindo, carne/pizza, taça suando) com `<= 25` palavras gerando desejo e `proximoGancho` para a virada.
+     - **Slide 4 (`slide_revelacao`)**: **Plot Twist** com a virada real ou garrafa específica (`selo` + `destaque` + foto da garrafa real) + `proximoGancho` final.
+     - **Slide 5 (`slide_cta`)**: CTA curto/polarizante de 1 palavra ou ação direta via `ctaDestaque` (ex.: *"Comente QUERO"*, *"Salva pro fim de semana"*), **sem** *"Deslize →"*.
+     - Exigir **máximo 25 palavras por slide** e **mínimo 3 slides de foto cheia** por carrossel.
    - Registrar a intenção no histórico apenas com o status real do momento (nunca marcar como publicado antes da confirmação).
 
 ## Restrições Inegociáveis
 - **Feed/Carrossel sem preço vs. Story com 10% OFF obrigatório:** **nunca** colocar preços em Feed ou Carrossel (nem na imagem, nem na legenda). Já em todo Story de oferta (`story_oferta`), **sempre** mostrar o preço com **10% OFF** usando `preco_unidade_brl` e `preco_story_10off_brl` do `catalogo` e deixar claro visualmente que **"curtir ou responder este Story garante os 10% OFF"**.
 - **Zero quantidade de estoque:** **nunca** citar quantas garrafas/unidades existem em estoque (proibido *"últimas 4 garrafas"*, *"só 6 unidades"* etc.).
-- **Zero invenção e zero clichê de apostila:** nunca inventar preços, safras ou depoimentos. **Proibido** repetir *"seco — ou seja, sem açúcar residual"*, empurrar ficha técnica obrigatória (altitude, % uvas, meses em barrica, °C) em todo post ou repetir sempre o mesmo CTA no final. Escreva curto, opinativo e gostoso de ler como um amigo bom de mesa.
+- **Zero invenção e zero clichê de apostila:** nunca inventar preços, safras ou depoimentos. **Proibido** usar jargão robótico de sommelier (*"seco — ou seja, sem açúcar residual"*, *"taninos macios/sedosos"*, *"acidez equilibrada/limpa"*, *"notas de ameixa e amora"*, *"final longo e persistente"*, *"terroir elegante"*), empurrar ficha técnica obrigatória (altitude, % uvas, meses em barrica, °C) ou repetir sempre o mesmo CTA no final. Escreva curto, opinativo e gostoso de ler como um amigo bom de mesa.
 - **Alcance nacional por padrão**: venda e envio para **todo o Brasil** (*"para a sua mesa"*, *"enviamos para todo o Brasil"*), citando Campo Grande / entrega local apenas `1–2` vezes por semana quando fizer sentido para a peça.
 - **Fase 1**: não pautar Reels em vídeo (`03-video` em `standby`).
 - **Stories 100% compatíveis com Graph API (`media_type=STORIES`)**: 100% da mensagem, preço promocional (quando aplicável) e CTA dentro da área segura da imagem (nunca prometer adesivos clicáveis/enquetes; `<ID>-legenda.txt` com apenas transcrição limpa + `18+ · Beba com moderação.`).

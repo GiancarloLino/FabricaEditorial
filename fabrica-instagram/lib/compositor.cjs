@@ -40,8 +40,14 @@ function buildSlideHtml(spec, width, height) {
   const body = escapeHtml(spec.texto || '')
   const footer = escapeHtml(spec.rodape || '@vinhedovirtual · 18+ Beba com moderação')
   const badge = spec.slideNum && spec.totalSlides ? `${spec.slideNum}/${spec.totalSlides}` : ''
+  const isLastSlide = Boolean(spec.slideNum && spec.totalSlides && Number(spec.slideNum) >= Number(spec.totalSlides))
+  const hasNextSlide = Boolean(badge && !isLastSlide)
+  const showSwipe = hasNextSlide || Boolean(spec.proximoGancho)
+  const swipeLabel = escapeHtml(spec.proximoGancho || 'Deslize →')
   const isStory = height > 1500
   const theme = spec.tema === 'escuro' ? 'dark' : 'light'
+  const paperFooterHtml = `<div class="bottom-row"><span class="brand-foot">${footer}</span>${showSwipe ? `<span class="swipe">${swipeLabel}</span>` : ''}</div>`
+  const photoFooterHtml = `<div class="hero-foot"><span>${footer}</span>${showSwipe ? `<span class="swipe-light">${swipeLabel}</span>` : ''}</div>`
 
   let inner = ''
   if (layout === 'slide_comparativo') {
@@ -57,7 +63,7 @@ function buildSlideHtml(spec, width, height) {
         </div>
         <h1 class="serif-title">${title}</h1>
         ${body ? `<p class="lead">${body}</p>` : ''}
-        <div class="compare-grid">
+        <div class="compare-grid${bgUri ? '' : ' no-photo'}">
           <div class="compare-card">
             <h2>${leftTitle}</h2>
             <ul>${leftItems}</ul>
@@ -68,7 +74,7 @@ function buildSlideHtml(spec, width, height) {
           </div>
         </div>
         ${bgUri ? `<div class="thumb-strip"><img src="${bgUri}" alt=""></div>` : ''}
-        <div class="bottom-row"><span class="brand-foot">${footer}</span><span class="swipe">Deslize →</span></div>
+        ${paperFooterHtml}
       </div>`
   } else if (layout === 'slide_dica') {
     const bullets = (spec.pontos || []).map((p) => `<li>${escapeHtml(p)}</li>`).join('')
@@ -84,7 +90,7 @@ function buildSlideHtml(spec, width, height) {
           ${body ? `<p class="lead">${body}</p>` : ''}
           ${bullets ? `<ul class="points">${bullets}</ul>` : ''}
         </div>
-        <div class="bottom-row"><span class="brand-foot">${footer}</span>${badge ? '<span class="swipe">Deslize →</span>' : ''}</div>
+        ${paperFooterHtml}
       </div>`
   } else if (layout === 'slide_lista') {
     const rawItems = Array.isArray(spec.itens) ? spec.itens : []
@@ -118,7 +124,7 @@ function buildSlideHtml(spec, width, height) {
         </div>
         <ul class="list-stack">${listHtml}</ul>
         ${bgUri ? `<div class="thumb-strip"><img src="${bgUri}" alt=""></div>` : ''}
-        <div class="bottom-row"><span class="brand-foot">${footer}</span>${badge ? '<span class="swipe">Deslize →</span>' : ''}</div>
+        ${paperFooterHtml}
       </div>`
   } else if (layout === 'story_oferta') {
     const posClass = spec.posicaoTexto === 'topo' ? 'zone-top' : 'zone-bottom'
@@ -181,15 +187,81 @@ function buildSlideHtml(spec, width, height) {
         <div class="hero-content ${textAtTop ? 'at-top' : 'at-bottom'}">
           <h1 class="hero-title impact-title">${title}</h1>
           ${body ? `<p class="hero-sub">${body}</p>` : ''}
-          <div class="hero-foot">
-            <span>${footer}</span>
-            ${badge ? '<span class="swipe-light">Deslize →</span>' : ''}
+          ${photoFooterHtml}
+        </div>
+      </div>`
+  } else if (layout === 'slide_cena_impacto') {
+    const textAtTop = spec.posicaoTexto === 'topo'
+    const sceneNum = escapeHtml(spec.numero || '')
+    inner = `
+      <div class="photo-full">
+        ${bgUri ? `<img class="bg" src="${bgUri}" alt="">` : ''}
+        <div class="scrim ${textAtTop ? 'zone-top' : 'zone-bottom-strong'}"></div>
+        ${
+          badge || eyebrow
+            ? `<div class="top-overlay">
+                ${eyebrow ? `<span class="scene-tag">${eyebrow}</span>` : '<span></span>'}
+                ${badge ? `<span class="pill-dark">${badge}</span>` : ''}
+              </div>`
+            : ''
+        }
+        <div class="hero-content ${textAtTop ? 'at-top' : 'at-bottom'}">
+          ${sceneNum ? `<div class="scene-num">${sceneNum}</div>` : ''}
+          <h1 class="hero-title impact-title">${title}</h1>
+          ${body ? `<p class="hero-sub">${body}</p>` : ''}
+          ${photoFooterHtml}
+        </div>
+      </div>`
+  } else if (layout === 'slide_mito_verdade') {
+    const mitoLabel = escapeHtml(spec.mitoLabel || 'O mito')
+    const mitoText = escapeHtml(spec.mito || '')
+    const verdadeLabel = escapeHtml(spec.verdadeLabel || 'Na taça')
+    const verdadeText = escapeHtml(spec.verdade || '')
+    inner = `
+      <div class="paper-canvas ${theme}">
+        <div class="top-row">
+          ${eyebrow ? `<span class="kicker">${eyebrow}</span>` : '<span></span>'}
+          ${badge ? `<span class="pill">${badge}</span>` : ''}
+        </div>
+        <h1 class="serif-title">${title}</h1>
+        ${body ? `<p class="lead">${body}</p>` : ''}
+        <div class="mv-stack${bgUri ? '' : ' no-photo'}">
+          <div class="mv-card is-mito">
+            <span class="mv-badge">${mitoLabel}</span>
+            <p>${mitoText}</p>
           </div>
+          <div class="mv-card is-verdade">
+            <span class="mv-badge">${verdadeLabel}</span>
+            <p>${verdadeText}</p>
+          </div>
+        </div>
+        ${bgUri ? `<div class="mv-photo"><img src="${bgUri}" alt=""></div>` : ''}
+        ${paperFooterHtml}
+      </div>`
+  } else if (layout === 'slide_revelacao') {
+    const textAtTop = spec.posicaoTexto === 'topo'
+    const selo = escapeHtml(spec.selo || 'A virada')
+    const destaque = escapeHtml(spec.destaque || '')
+    inner = `
+      <div class="photo-full">
+        ${bgUri ? `<img class="bg" src="${bgUri}" alt="">` : ''}
+        <div class="scrim ${textAtTop ? 'zone-top' : 'zone-reveal'}"></div>
+        <div class="top-overlay">
+          ${selo ? `<span class="reveal-selo">${selo}</span>` : '<span></span>'}
+          ${badge ? `<span class="pill-dark">${badge}</span>` : ''}
+        </div>
+        <div class="hero-content ${textAtTop ? 'at-top' : 'at-bottom'}">
+          ${eyebrow ? `<div class="kicker-minimal" style="margin-bottom: 12px;">${eyebrow}</div>` : ''}
+          <h1 class="hero-title impact-title">${title}</h1>
+          ${destaque ? `<div class="reveal-highlight">${destaque}</div>` : ''}
+          ${body ? `<p class="hero-sub">${body}</p>` : ''}
+          ${photoFooterHtml}
         </div>
       </div>`
   } else {
     // capa_editorial | feed_editorial | slide_cta
     const textAtTop = spec.posicaoTexto === 'topo'
+    const ctaDestaque = escapeHtml(spec.ctaDestaque || '')
     inner = `
       <div class="photo-full">
         ${bgUri ? `<img class="bg" src="${bgUri}" alt="">` : ''}
@@ -201,10 +273,8 @@ function buildSlideHtml(spec, width, height) {
         <div class="hero-content ${textAtTop ? 'at-top' : 'at-bottom'}">
           <h1 class="hero-title">${title}</h1>
           ${body ? `<p class="hero-sub">${body}</p>` : ''}
-          <div class="hero-foot">
-            <span>${footer}</span>
-            ${layout === 'capa_editorial' && badge ? '<span class="swipe-light">Deslize →</span>' : ''}
-          </div>
+          ${ctaDestaque ? `<div class="cta-pill">${ctaDestaque}</div>` : ''}
+          ${photoFooterHtml}
         </div>
       </div>`
   }
@@ -256,6 +326,12 @@ function buildSlideHtml(spec, width, height) {
   .scrim.zone-bottom-soft {
     background: linear-gradient(180deg, rgba(20,8,11,.10) 0%, rgba(20,8,11,0) 44%, rgba(20,8,11,.56) 72%, rgba(20,8,11,.90) 100%);
   }
+  .scrim.zone-bottom-strong {
+    background: linear-gradient(180deg, rgba(18,7,10,.14) 0%, rgba(18,7,10,0) 34%, rgba(18,7,10,.76) 66%, rgba(18,7,10,.94) 100%);
+  }
+  .scrim.zone-reveal {
+    background: linear-gradient(180deg, rgba(20,8,11,.24) 0%, rgba(20,8,11,.06) 36%, rgba(20,8,11,.78) 64%, rgba(20,8,11,.96) 100%);
+  }
   .scrim.zone-top {
     background: linear-gradient(180deg, rgba(24,10,13,.82) 0%, rgba(24,10,13,.45) 36%, rgba(24,10,13,0) 68%, rgba(24,10,13,.52) 100%);
   }
@@ -282,6 +358,13 @@ function buildSlideHtml(spec, width, height) {
     letter-spacing: .16em;
     text-transform: uppercase;
     text-shadow: 0 2px 10px rgba(0,0,0,.45);
+  }
+  .top-overlay .kicker-minimal {
+    background: rgba(24, 10, 13, 0.72);
+    border: 1px solid rgba(200, 157, 84, 0.42);
+    padding: 8px 18px;
+    border-radius: 999px;
+    text-shadow: none;
   }
   .pill-dark {
     background: rgba(30,12,17,.75);
@@ -373,7 +456,8 @@ function buildSlideHtml(spec, width, height) {
     content: ""; position: absolute; left: 0; top: 14px;
     width: 14px; height: 14px; border-radius: 50%; background: var(--dourado);
   }
-  .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; flex: 1; align-items: stretch; }
+  .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; flex: 0 0 auto; align-items: stretch; }
+  .compare-grid.no-photo { flex: 1; }
   .compare-card {
     background: var(--papel); border: 1.5px solid var(--borda); border-radius: 22px;
     padding: 32px; display: flex; flex-direction: column; gap: 18px;
@@ -384,7 +468,7 @@ function buildSlideHtml(spec, width, height) {
   .compare-card ul { list-style: none; display: flex; flex-direction: column; gap: 16px; font-size: 27px; line-height: 1.36; }
   .compare-card li { padding-bottom: 12px; border-bottom: 1px solid rgba(120,90,70,.18); }
   .compare-card.accent li { border-bottom-color: rgba(246,241,231,.16); }
-  .thumb-strip { width: 100%; height: 220px; border-radius: 18px; overflow: hidden; border: 1.5px solid var(--borda); }
+  .thumb-strip { width: 100%; flex: 1; min-height: 240px; border-radius: 20px; overflow: hidden; border: 1.5px solid var(--borda); }
   .thumb-strip img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .bottom-row {
     display: flex; justify-content: space-between; align-items: center;
@@ -470,6 +554,82 @@ function buildSlideHtml(spec, width, height) {
     background: var(--creme); color: var(--bordo-deep);
     padding: 18px 24px; border-radius: 18px;
     font-size: 26px; font-weight: 700; text-align: center; line-height: 1.25;
+  }
+
+  /* High-retention scenes, myth-vs-truth, plot-twist reveal & CTA pill */
+  .scene-tag {
+    background: rgba(30, 12, 17, 0.78);
+    color: var(--dourado);
+    border: 1.5px solid rgba(200, 157, 84, 0.55);
+    padding: 9px 20px; border-radius: 999px;
+    font-size: 21px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  }
+  .scene-num {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 52px; line-height: 1; font-weight: 700;
+    color: var(--dourado); margin-bottom: 10px;
+    text-shadow: 0 3px 14px rgba(0, 0, 0, 0.55);
+  }
+  .mv-stack { display: flex; flex-direction: column; gap: 18px; flex: 0 0 auto; }
+  .mv-stack.no-photo { flex: 1; justify-content: center; gap: 24px; }
+  .mv-card {
+    background: var(--papel); border: 1.5px solid var(--borda); border-radius: 22px;
+    padding: 24px 28px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .mv-card.is-verdade {
+    background: var(--bordo); border-color: var(--bordo); color: var(--creme);
+  }
+  .paper-canvas.dark .mv-card.is-mito {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(246, 241, 231, 0.22);
+    color: var(--creme);
+  }
+  .paper-canvas.dark .mv-card.is-verdade {
+    background: var(--bordo-deep); border-color: rgba(200, 157, 84, 0.48);
+  }
+  .mv-badge {
+    align-self: flex-start;
+    font-size: 19px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase;
+    padding: 6px 14px; border-radius: 999px;
+    background: rgba(72, 23, 36, 0.10); color: var(--bordo);
+  }
+  .paper-canvas.dark .mv-card.is-mito .mv-badge {
+    background: rgba(246, 241, 231, 0.14); color: var(--creme);
+  }
+  .mv-card.is-verdade .mv-badge {
+    background: var(--dourado); color: var(--bordo-deep);
+  }
+  .mv-card p { font-size: 29px; line-height: 1.34; font-weight: 500; }
+  .mv-card.is-mito p { color: var(--tinta-suave); }
+  .paper-canvas.dark .mv-card.is-mito p { color: rgba(246, 241, 231, 0.88); }
+  .mv-card.is-verdade p { color: var(--creme); font-weight: 600; }
+  .mv-photo {
+    width: 100%; flex: 1; min-height: 210px;
+    border-radius: 22px; overflow: hidden; border: 1.5px solid var(--borda);
+  }
+  .mv-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .reveal-selo {
+    background: var(--dourado); color: var(--bordo-deep);
+    padding: 10px 22px; border-radius: 999px;
+    font-size: 21px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  }
+  .reveal-highlight {
+    display: inline-block;
+    background: rgba(200, 157, 84, 0.22);
+    border: 1.5px solid rgba(242, 202, 126, 0.65);
+    color: #f2ca7e;
+    padding: 12px 22px; border-radius: 16px;
+    font-size: 26px; font-weight: 700; line-height: 1.25;
+    margin-bottom: 16px;
+  }
+  .cta-pill {
+    display: inline-block;
+    background: var(--dourado); color: var(--bordo-deep);
+    padding: 14px 28px; border-radius: 999px;
+    font-size: 25px; font-weight: 800; letter-spacing: .04em;
+    margin-bottom: 22px;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
   }
 </style>
 </head>
