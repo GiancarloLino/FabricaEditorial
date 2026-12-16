@@ -52,5 +52,6 @@ node painel.cjs perguntar 02-fotografia-carrossel "<pergunta objetiva>" --dia=AA
      - **Story (`B-story.jpg`, `C-story.jpg`, ...)**: `1080 x 1920` (`9:16`), respeitando a área segura e mantendo 100% da mensagem/preço/CTA na imagem (sem promessa de sticker clicável).
 4. **Organização do lote**:
    - Trabalhar em pasta temporária de trabalho e, ao finalizar, gravar no lote `lotes/AAAA-MM-DD/` com `lote.json` e `LETRA-legenda.txt` válidos, variando layouts entre dias e slides.
-   - Para **Story**, o arquivo `<ID>-legenda.txt` deve conter **apenas** a transcrição limpa do texto da imagem + `18+ · Beba com moderação.` (usado para indexação/acessibilidade/pré-aprovação, nunca publicado como `caption` pela Graph API e nunca contendo instruções manuais como *"Use o adesivo nativo de enquete..."*).
+   - Para **Story**, o arquivo `<ID>-legenda.txt` deve conter **apenas** a transcrição limpa do texto da imagem (sem acrescentar linha `18+ · Beba com moderação.` ao final; usado para indexação/acessibilidade/pré-aprovação, nunca publicado como `caption` pela Graph API e nunca contendo instruções manuais como *"Use o adesivo nativo de enquete..."*).
+   - Nas legendas de Feed/Carrossel (`LETRA-legenda.txt`), encerrar de forma limpa no CTA, sem repetir `18+ · Beba com moderação.` ao final (o `18+` discreto fica apenas no rodapé visual da arte).
    - Avisar `04-revisao-qa` para inspeção completa.

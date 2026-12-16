@@ -31,16 +31,18 @@ node painel.cjs perguntar 04-revisao-qa "<pergunta objetiva>" --dia=AAAA-MM-DD -
      - **Feed ou Carrossel com preço (R\$)** → **REPROVAR** imediatamente.
      - **Story com preço sem 10% OFF exato ou sem a mecânica "curtir ou responder"** → conferir `node painel.cjs catalogo` (`preco_unidade_brl` e `preco_story_10off_brl`); se o desconto não for exatamente 10% ou faltar a instrução de *"Curta ou responda este Story..."*, **REPROVAR**.
      - **Qualquer menção a quantidade de estoque** (ex.: *"últimas X garrafas"*, *"apenas Y unidades"*) → **REPROVAR** imediatamente.
-   - **Tom "Amigo bom de mesa" & Alta Retenção de Carrossel (BLOQUEIO SE CHATO/CANSATIVO)**: o texto deve prender atenção na hora. **REPROVAR** imediatamente se o carrossel tiver:
+   - **Tom "Amigo bom de mesa" & Alta Retenção de Carrossel (BLOQUEIO SE CHATO/CANSATIVO)**: o texto deve prender atenção na hora e soar humano. **REPROVAR** imediatamente se o carrossel/legenda tiver:
      - capa morna/educada sem gancho de curiosidade ou conflito (ex.: apenas *"D.V. Catena para hoje"*);
+     - legenda com cara de IA / artificial (*"clima brasileiro"*, *"calor brasileiro"*, *"Dica prática:"*, fórmula *"Tem vinho que X — e tem vinho que Y"*, excesso de travessão `—`, adjetivos de catálogo como *"fruta escura madura, textura aveludada"* ou listão de 4 comidas seguidas);
+     - Feed ou Carrossel preso ao dia da semana ou urgência da mesma noite (*"resolve a quarta-feira"*, *"pra hoje à noite"*, *"o que levar hoje"*) em posts no fim do dia, sem linguagem atemporal/de antecipação;
      - slide com **mais de 35 palavras** ou parede cansativa de texto;
      - **3 slides claros/bege de papel em sequência** sem foto cheia, ou área branca/vazia gigante sob cards em `slide_comparativo`/`slide_mito_verdade`;
      - jargão de sommelier/apostila banido (*"seco — sem açúcar residual"*, *"taninos macios/sedosos"*, *"acidez equilibrada/limpa"*, *"notas de ameixa e amora"*, *"final longo e persistente"*, *"terroir elegante"*);
      - ausência de ponte de curiosidade (`proximoGancho`) entre slides `1..N-1` no carrossel narrativo ou presença de **`"Deslize →"` no último slide** (`slideNum === totalSlides`).
    - **Fidelidade factual**: legenda (`LETRA-legenda.txt`) e arte batem com `ficha.json` e Supabase; **zero** preço, safra ou depoimento inventado.
-   - **Alcance nacional (sem trava regional)**: apelo universal no Brasil por padrão (*"para a sua mesa"*, *"enviamos para todo o Brasil"*), citando Campo Grande/entrega local apenas pontualmente (`1–2x` por semana).
-   - **Compliance álcool**: indicação discreta `18+ · Beba com moderação` presente.
-   - **Compatibilidade 100% automatizada de Story (`media_type=STORIES`)**: **bloquear/reprovar** qualquer Story que prometa sticker interativo (enquete, caixa de perguntas, link clicável) ou inclua instruções manuais de operador no `<ID>-legenda.txt`; exigir 100% da mensagem/CTA na imagem e apenas transcrição limpa + `18+ · Beba com moderação.` no `.txt`.
+   - **Alcance nacional (sem trava regional)**: apelo universal no Brasil por padrão (*"para a sua mesa"*, *"enviamos para todo o Brasil"*), sem usar *"clima/calor brasileiro"*, citando Campo Grande/entrega local apenas pontualmente (`1–2x` por semana).
+   - **Compliance álcool (arte vs. legenda)**: indicação discreta `18+ · Beba com moderação` presente **apenas no rodapé visual da arte/imagem**, e **proibida no final de `LETRA-legenda.txt`** (se a legenda terminar com `18+ · Beba com moderação.`, **REPROVAR**).
+   - **Compatibilidade 100% automatizada de Story (`media_type=STORIES`)**: **bloquear/reprovar** qualquer Story que prometa sticker interativo (enquete, caixa de perguntas, link clicável) ou inclua instruções manuais de operador no `<ID>-legenda.txt`; exigir 100% da mensagem/CTA na imagem e apenas transcrição limpa do texto da imagem no `.txt` (sem `18+ · Beba com moderação.` ao final).
    - **Agenda e versão**: conta `@vinhedovirtual`, formato, dimensões exatas (`1080x1350` / `1080x1920`) e horários em `America/Campo_Grande` sem colisão na fila.
 3. **Registrar o parecer oficial no painel**:
 ```bash

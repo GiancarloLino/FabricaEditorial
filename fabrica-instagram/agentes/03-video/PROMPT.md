@@ -24,6 +24,6 @@ node painel.cjs estacao 03-video standby "Fase 2 · Aguardando liberação de v�
    ```bash
    node painel.cjs compor-reel <manifesto.json>
    ```
-4. Escreva `B-legenda.txt` no tom **"Amigo Bom de Mesa"** (sem ficha técnica de sommelier, sem quantidades de estoque e sem preço, encerrando com `18+ · Beba com moderação.`).
+4. Escreva `B-legenda.txt` no tom **"Amigo Bom de Mesa"** (sem ficha técnica de sommelier, sem frase artificial de IA, sem quantidades de estoque, sem preço e terminando limpa no CTA, sem `18+ · Beba com moderação.` no final da legenda — o `18+` discreto fica apenas no visual).
 5. Garanta a regra **silent-first**: toda mensagem principal e gancho precisam funcionar perfeitamente mesmo sem som, com tipografia legível na área segura vertical.
 6. Entregue para a estação `04-revisao-qa` conferir abertura, miolo e encerramento antes de liberar para `05-publicacao`.

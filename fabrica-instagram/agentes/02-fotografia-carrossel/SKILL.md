@@ -38,7 +38,7 @@ node painel.cjs lock liberar
 - **Nomenclatura de Arquivos no Lote (`lotes/AAAA-MM-DD/`)**:
   - Feed simples: `A-feed.jpg` + `A-legenda.txt`
   - Carrossel: `A-slide-01.jpg`, `A-slide-02.jpg`, ... + `A-legenda.txt`
-  - Story: `C-story.jpg` (ou `D-story.jpg`) + `C-legenda.txt` (apenas transcrição limpa do texto da imagem + `18+ · Beba com moderação.`, nunca instruções manuais de sticker/operador)
+  - Story: `C-story.jpg` (ou `D-story.jpg`) + `C-legenda.txt` (apenas transcrição limpa do texto da imagem, sem `18+ · Beba com moderação.` ao final e nunca instruções manuais de sticker/operador)
 
 ## Tratamento de Devoluções do QA (`04-revisao-qa`)
 1. Ler exatamente o motivo registrado pelo QA.

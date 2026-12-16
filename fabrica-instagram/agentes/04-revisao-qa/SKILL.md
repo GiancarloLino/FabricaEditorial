@@ -28,10 +28,10 @@ node painel.cjs lock liberar
 - [ ] Zero aparência artificial/plástica ou recorte estilo adesivo?
 - [ ] **Feed/Carrossel sem preço** e **Story de oferta com exatos 10% OFF** (`preco_unidade_brl` → `preco_story_10off_brl` do catálogo) + regra *"Curta ou responda..."*?
 - [ ] **Zero menção a quantidade de estoque** em qualquer imagem ou texto?
-- [ ] Texto com personalidade **"Amigo bom de mesa"**, sem clichês banidos (*"seco — sem açúcar residual"*, *"taninos macios/sedosos"*, *"acidez equilibrada"*, *"notas de ameixa/amora"*, *"final longo"*, ficha técnica engessada)?
+- [ ] Texto com personalidade **"Amigo bom de mesa"** e atemporal: zero clichês banidos (*"seco — sem açúcar residual"*, *"taninos macios/sedosos"*, *"acidez equilibrada"*, *"notas de ameixa/amora"*, *"final longo"*, ficha técnica engessada), zero cacoete de IA (*"clima/calor brasileiro"*, *"Dica prática:"*, *"Tem vinho que X — e tem Y"*, travessão `—` artificial, listão de 4 pratos), sem prender Feed/Carrossel a *"pra hoje / quarta-feira"* e **sem `18+ · Beba com moderação.` ao final da legenda**?
 - [ ] Carrossel com alta retenção: capa com gancho open-loop, `<= 35 palavras/slide` (ideal `<= 25`), mínimo 3 slides de foto cheia (sem 3 fundos bege seguidos), zero espaço vazio gigante, pontes `proximoGancho` entre slides e **sem `"Deslize →"` no último slide**?
 - [ ] Ortografia pt-BR 100% correta e áreas seguras respeitadas (`1080x1350` ou `1080x1920`)?
-- [ ] Story 100% compatível com `media_type=STORIES` e `18+ · Beba com moderação` discreto presente?
+- [ ] Story 100% compatível com `media_type=STORIES` (transcrição limpa no `.txt` sem `18+` no final) e `18+ · Beba com moderação` discreto presente apenas no rodapé visual da arte?
 - [ ] Horário futuro válido em `America/Campo_Grande` sem colisão?
 
 ## Regra de Ouro de Independência
